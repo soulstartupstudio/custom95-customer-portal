@@ -45,7 +45,7 @@ export default function PartnerPlanUpsell({ feature = null, variant = 'full', ic
               </div>
               <h3 className="text-base font-semibold text-gray-900">{featureLine}</h3>
               <p className="text-sm text-gray-600 mt-0.5">
-                Warehousing, fulfilment, cost insights, custom packaging and more — from €295/mo.
+                Warehousing, fulfilment, 2.5% loyalty credits, cost insights, custom packaging and more — from €295/mo.
                 {feature ? ` You can still use ${feature} below.` : ''}
               </p>
             </div>

@@ -42,6 +42,7 @@ export const PLAN_BENEFITS = [
   { label: 'Design', values: { starter: 'Per project', growth: '1 collection', scale: '2 collections', enterprise: 'Unlimited + roadmap' } },
   { label: 'Brandshop', values: { starter: '+ €95 / mo, €1,995 setup', growth: '+ €95 / mo, €995 setup', scale: 'Included, free setup', enterprise: 'Included, free setup' } },
   { label: 'Quarterly Business Review', values: { starter: 'Included', growth: 'Included', scale: 'Included', enterprise: 'Included' } },
+  { label: 'Loyalty credits', values: { starter: '2.5% back as credit', growth: '2.5% back as credit', scale: '2.5% back as credit', enterprise: '2.5% back as credit' }, over: 'Paid at each spend milestone: 2.5% of the spend since the previous one' },
   { label: 'Packaging', values: { starter: 'At cost', growth: 'At cost', scale: 'At cost', enterprise: 'At cost' } },
   { label: 'Shipping', values: { starter: 'Separate', growth: 'Separate', scale: 'Separate', enterprise: 'Separate' } },
   { label: 'Inbound', values: { starter: 'No charge', growth: 'No charge', scale: 'No charge', enterprise: 'No charge' } },
