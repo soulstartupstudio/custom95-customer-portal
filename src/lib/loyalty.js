@@ -38,9 +38,11 @@ export async function fetchRollingSpendCents(companyId) {
   const sinceYmd = since.toISOString().slice(0, 10)
   const { data } = await supabase
     .from('projects')
-    .select('project_revenue_cents, order_date, created_at')
+    .select('project_revenue_cents, order_date, created_at, order_kind, stage')
     .eq('company_id', companyId)
+  // Samples, gifts and cancelled orders never count (same as loyalty-evaluate).
   return (data || []).reduce((s, p) => {
+    if (['sample', 'gift'].includes(p.order_kind) || p.stage === 'cancelled') return s
     const d = p.order_date || (p.created_at ? p.created_at.slice(0, 10) : null)
     return d && d >= sinceYmd ? s + (p.project_revenue_cents || 0) : s
   }, 0)

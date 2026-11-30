@@ -46,7 +46,7 @@ export default function LoyaltyCard({ company, onUseCredit, onBecomePartner }) {
 
   const { next, pct, toNext, earned } = loyaltyProgress(spend)
   if (!hasPartnerPlan(company)) {
-    return <LockedLoyalty spend={spend} earned={earned} balance={balance} onUseCredit={onUseCredit} onBecomePartner={onBecomePartner} />
+    return <LockedLoyalty spend={spend} earned={earned} next={next} balance={balance} onUseCredit={onUseCredit} onBecomePartner={onBecomePartner} />
   }
 
   return (
@@ -139,7 +139,7 @@ export default function LoyaltyCard({ company, onUseCredit, onBecomePartner }) {
 }
 
 // Not a partner: show what loyalty credits would bring, and how to unlock them.
-function LockedLoyalty({ spend, earned, balance, onUseCredit, onBecomePartner }) {
+export function LockedLoyalty({ spend, earned, next, balance, onUseCredit, onBecomePartner }) {
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState(null)
@@ -167,16 +167,25 @@ function LockedLoyalty({ spend, earned, balance, onUseCredit, onBecomePartner })
           </div>
         </div>
 
-        {earned > 0 ? (
-          <div className="rounded-lg bg-white border border-amber-200 px-4 py-3">
-            <p className="text-sm text-gray-700">
-              You invested <strong className="text-gray-900">{formatCents(spend)}</strong> in the last 12 months.
-              As a partner, that would have earned you <strong className="text-emerald-700">{formatCents(earned)}</strong> in loyalty credit.
+        {/* What they miss out on: the credit they would have as a partner today. */}
+        <div className="rounded-xl bg-white border border-amber-200 px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+              {earned > 0 ? 'Loyalty credit you are missing out on' : 'Your first loyalty credit as a partner'}
+            </div>
+            <div className="text-3xl font-bold text-amber-600 mt-1">{creditEur(earned > 0 ? earned : LOYALTY_TIERS[0].credit)}</div>
+            <p className="text-xs text-gray-500 mt-1">
+              {earned > 0
+                ? <>Based on the <strong className="text-gray-900">{formatCents(spend)}</strong> you invested in the last 12 months. As a partner, this would be yours to spend on your next orders.</>
+                : <>At {shortEur(LOYALTY_TIERS[0].spend)} invested. You invested {formatCents(spend)} in the last 12 months.</>}
             </p>
           </div>
-        ) : (
-          <p className="text-xs text-gray-500">You invested {formatCents(spend)} in the last 12 months. The first milestone is €10k: +€250 in credit.</p>
-        )}
+          {next && earned > 0 && (
+            <div className="text-xs text-gray-600 sm:text-right shrink-0 sm:pl-4 sm:border-l sm:border-amber-100">
+              Next milestone {shortEur(next.spend)}:<br /><strong className="text-amber-700">+{creditEur(next.credit)}</strong> more
+            </div>
+          )}
+        </div>
 
         <div className="flex flex-wrap gap-1.5">
           {LOYALTY_TIERS.map((t) => (
