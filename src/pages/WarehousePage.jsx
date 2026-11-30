@@ -12,7 +12,7 @@ import PartnerPlanUpsell from '../components/PartnerPlanUpsell'
 import { hasPartnerPlan } from '../lib/planBenefits'
 import { loadAllowances, withAllowances } from '../lib/teamAccess'
 import { toCsv, downloadCsv, csvDate, csvEur, fileSlug } from '../lib/csv'
-import { LOW_STOCK_THRESHOLD } from '../lib/stock'
+import { LOW_STOCK_THRESHOLD, warehouseName } from '../lib/stock'
 
 // Download the rows the customer can currently see (after filters) as a CSV.
 function ExportCsvButton({ filename, columns, rows, label = 'Download CSV' }) {
@@ -63,6 +63,9 @@ function InventoryCard({ item, incomingEta, onClick, onRestock }) {
       <div className="p-3">
         <div className="text-sm font-medium text-gray-900 truncate">{item.product_name}</div>
         {item.variant && <div className="text-xs text-gray-500 truncate">{item.variant}</div>}
+        <div className="mt-0.5 text-[11px] text-gray-500 truncate inline-flex items-center gap-1 max-w-full" title="Stored in">
+          <Warehouse size={10} className="shrink-0" />{warehouseName(item.warehouse_key)}
+        </div>
         {item.allowance_qty != null && (
           <div className="mt-1 text-[11px] text-blue-700">Your allowance: {item.allowance_left} of {item.allowance_qty} left</div>
         )}
@@ -150,6 +153,7 @@ function InventoryDetail({ item, ordersById, addressesById, requestByOrderId, on
             <div className="bg-green-50 rounded-lg p-3"><div className="text-xs text-green-600">Available</div><div className="text-lg font-semibold text-green-700">{item.available_qty ?? 0}</div></div>
           </div>
           {item.description && <div className="text-sm text-gray-700">{item.description}</div>}
+          <div className="text-sm text-gray-600">Warehouse: <span className="text-gray-900">{warehouseName(item.warehouse_key)}</span></div>
           {item.warehouse_location && (
             <div className="text-sm text-gray-600">Location: <span className="text-gray-900">{item.warehouse_location}</span></div>
           )}
@@ -627,6 +631,7 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
     { header: 'Reserved', value: (r) => r.reserved_qty },
     { header: 'Available', value: (r) => r.available_qty },
     { header: 'Incoming', value: (r) => r.incoming_qty },
+    { header: 'Warehouse', value: (r) => warehouseName(r.warehouse_key) },
     { header: 'Location', value: (r) => r.warehouse_location },
   ]
 
