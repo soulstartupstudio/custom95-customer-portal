@@ -13,14 +13,15 @@ import { Lock } from 'lucide-react'
 import { saveProposalDraft, clearProposalDraft, isDraftMeaningful } from '../lib/proposalDraft'
 import { itemLeadDays, orderLeadDays, rollingEtaDate, formatEtaDate } from '../lib/eta'
 import { fetchMerchCreditBalance } from '../lib/loyalty'
-import { Gift } from 'lucide-react'
+import { Gift, Briefcase, PartyPopper, ShoppingBag, UserPlus, Mic, TreePine, Rocket, MoreHorizontal, Pencil, AlertTriangle } from 'lucide-react'
+import WizardShell from './WizardShell'
 
 const STEPS = [
-  { id: 'basics', label: 'Basics' },
-  { id: 'items', label: 'Items' },
-  { id: 'delivery', label: 'Delivery' },
-  { id: 'team', label: 'Team' },
-  { id: 'review', label: 'Review' },
+  { id: 'basics', label: 'Basics', title: 'What is it for?', subtitle: 'Tell us the occasion and what you have in mind. It takes about 3 minutes.' },
+  { id: 'items', label: 'Items', title: 'What do you need?', subtitle: 'Pick products and quantities, or let our team come up with ideas.' },
+  { id: 'delivery', label: 'Delivery', title: 'Where does it go?', subtitle: 'One address, a list of recipients, or into our warehouse.' },
+  { id: 'team', label: 'Team', title: 'Who is involved?', subtitle: 'Colleagues you add get the updates and can approve quotes and designs.' },
+  { id: 'review', label: 'Review', title: 'Check and send', subtitle: 'We reply with a quote. Your account manager follows up within one business day.' },
 ]
 
 // Shown on estimates so they match the quote the customer is about to see.
@@ -30,6 +31,12 @@ const OCCASIONS = [
   'Employee gift', 'Client gift', 'Event merch', 'Swag bag', 'Onboarding kit',
   'Conference', 'Holiday', 'Product launch', 'Other',
 ]
+const OCCASION_ICON = {
+  'Employee gift': Gift, 'Client gift': Briefcase, 'Event merch': PartyPopper, 'Swag bag': ShoppingBag,
+  'Onboarding kit': UserPlus, Conference: Mic, Holiday: TreePine, 'Product launch': Rocket, Other: MoreHorizontal,
+}
+// Starters for the brief: clicking one adds the question to the text, so nobody faces an empty box.
+const BRIEF_STARTERS = ['Who is it for?', 'What should people feel?', 'Must-haves:', 'Budget per person:', 'Examples we like:']
 
 const SHIPMENT_TYPES = [
   { value: 'one_address', label: 'One address', hint: 'Bulk ship to a single destination' },
@@ -1013,6 +1020,18 @@ function RecipientContactPicker({ company, selectedId, onPick }) {
 }
 
 // --- MAIN WIZARD ---
+function ReviewBlock({ title, onEdit, children }) {
+  return (
+    <section className="bg-white rounded-2xl border border-gray-200 p-4">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">{title}</p>
+        <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"><Pencil size={12} />Edit</button>
+      </div>
+      {children}
+    </section>
+  )
+}
+
 export default function StartProposalWizard({ company, contact, onClose, onCreated, prefillItem, prefillItems, prefillForm, resumeDraft }) {
   // With a multi-item prefill (e.g. warehouse restock) the basics are pre-filled,
   // so land straight on the Items step: set quantities, see prices, add more.
@@ -1428,96 +1447,170 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
     )
   }
 
-  return (
-    <div translate="no" className="notranslate fixed inset-0 z-50 bg-black/40 flex items-stretch sm:items-center justify-center sm:p-4" onClick={onClose}>
-      <div className="w-full max-w-3xl bg-white sm:rounded-xl shadow-xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles size={18} className="text-blue-600" />
-            <h2 className="text-lg font-semibold text-gray-900">Start a new proposal</h2>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
-        </div>
-
-        <div className="px-4 sm:px-6 pt-4">
-          <div className="flex items-center gap-1 sm:gap-2">
-            {STEPS.map((s, i) => (
-              <div key={s.id} className="flex items-center gap-1 sm:gap-2 flex-1 min-w-0">
-                <div className={`flex items-center gap-1.5 sm:gap-2 ${i === step ? 'text-blue-600' : i < step ? 'text-gray-900' : 'text-gray-400'}`}>
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${
-                    i < step ? 'bg-blue-600 text-white' : i === step ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400'
-                  }`}>
-                    {i < step ? <Check size={12} /> : i + 1}
-                  </div>
-                  <span className={`text-xs font-medium ${i === step ? '' : 'hidden sm:inline'}`}>{s.label}</span>
-                </div>
-                {i < STEPS.length - 1 && <div className={`flex-1 h-px min-w-[8px] ${i < step ? 'bg-blue-600' : 'bg-gray-200'}`} />}
-              </div>
+  const occasionLabel = form.occasion === 'Other' ? (form.occasion_other || 'Other') : form.occasion
+  const deadlineBeforeEta = !!(form.deadline_at && orderEta && orderEta.date && new Date(`${form.deadline_at}T23:59:59`) < orderEta.date)
+  const blockedReason = (() => {
+    if (step === 0) {
+      if (!form.name.trim()) return 'Give your proposal a name.'
+      if (!form.occasion) return 'Choose the occasion.'
+      if (form.occasion === 'Other' && !form.occasion_other.trim()) return 'Tell us the occasion.'
+      if (!form.brief_notes.trim()) return 'Write a short brief.'
+    }
+    if (step === 1 && items.length && !allItemsHaveQty) return 'Enter a quantity (at least the minimum) for every product.'
+    if (step === 2) {
+      if (form.shipment_type === 'warehouse' && !partner) return 'Warehouse storage is part of a Partnership Plan.'
+      if (needsAddress && addressIds.length > 0 && !selectedAddrsHaveContact()) return 'Add an on-site contact to the address.'
+    }
+    return null
+  })()
+  const priced = items.length > 0 && !totalCents.hasTBD
+  const summary = (
+    <div className="p-5 space-y-5">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600">Your request</p>
+        <p className="text-[17px] font-semibold text-gray-900 mt-1 break-words">{form.name.trim() || 'New proposal'}</p>
+        <p className="text-sm text-gray-500">{[occasionLabel, form.deadline_at ? `needed by ${formatEtaDate(new Date(`${form.deadline_at}T00:00:00`))}` : null].filter(Boolean).join(' · ') || 'Occasion and deadline follow'}</p>
+      </div>
+      <div>
+        <p className="text-xs font-semibold text-gray-700 mb-2">Products{items.length ? ` · ${items.length}` : ''}</p>
+        {items.length === 0 ? (
+          <p className="text-sm text-gray-400">None yet. You can also let our team suggest products.</p>
+        ) : (
+          <ul className="space-y-2">
+            {items.map((it, i) => (
+              <li key={i} className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-lg bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
+                  {it.photo_url ? <img src={it.photo_url} alt="" className="w-full h-full object-cover" /> : it.is_suggestion ? <Sparkles size={14} className="text-blue-500" /> : <Package size={14} className="text-gray-300" />}
+                </span>
+                <span className="min-w-0 flex-1 text-sm text-gray-800 truncate">{it.is_suggestion ? 'Ideas from our team' : it.description}</span>
+                <span className="text-xs text-gray-500 tabular-nums shrink-0">{it.quantity ? `${it.quantity} pcs` : ''}</span>
+              </li>
             ))}
-          </div>
+          </ul>
+        )}
+      </div>
+      {items.length > 0 && (
+        <div className="rounded-xl bg-gray-50 p-3.5">
+          <p className="text-xs text-gray-500">{priced ? 'Estimated total incl. VAT' : 'Estimate'}</p>
+          <p className="text-xl font-semibold text-gray-900 tabular-nums">{totalCents.total > 0 ? formatCentsExact(estimateTotal) : 'Follows in your quote'}</p>
+          {totalCents.hasTBD && totalCents.total > 0 && <p className="text-[11px] text-gray-500">Plus products our team prices for you.</p>}
+          {orderEta && (
+            <p className={`text-xs mt-2 inline-flex items-center gap-1 ${deadlineBeforeEta ? 'text-amber-700' : 'text-emerald-700'}`}>
+              <CalendarIcon size={12} />Delivery around {formatEtaDate(orderEta.date)}
+            </p>
+          )}
         </div>
+      )}
+      {step >= 2 && (
+        <div className="text-sm">
+          <p className="text-xs font-semibold text-gray-700 mb-1">Delivery</p>
+          <p className="text-gray-800">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}{needsAddress && addressIds.length ? ` · ${addressIds.length} address${addressIds.length === 1 ? '' : 'es'}` : ''}</p>
+        </div>
+      )}
+      {merchBalance > 0 && step < 4 && (
+        <p className="text-xs text-emerald-700 inline-flex items-center gap-1"><Gift size={12} />{formatCents(merchBalance)} credit available. Apply it at Review.</p>
+      )}
+    </div>
+  )
 
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+  return (
+    <WizardShell
+      eyebrow="New proposal"
+      icon={Sparkles}
+      steps={STEPS}
+      step={step}
+      onStep={setStep}
+      onClose={onClose}
+      onBack={step === 0 ? onClose : () => setStep(step - 1)}
+      onNext={step < STEPS.length - 1 ? () => setStep(step + 1) : submit}
+      nextLabel={step < STEPS.length - 1 ? 'Next' : submitting ? 'Sending…' : 'Send proposal'}
+      canNext={step < STEPS.length - 1 ? canAdvance() : !submitting}
+      blockedReason={blockedReason}
+      busy={submitting}
+      aside={summary}
+      footerLeft={<span className="lg:hidden text-sm text-gray-500">{items.length ? `${items.length} product${items.length === 1 ? '' : 's'}${totalCents.total > 0 ? ` · ${formatCentsExact(estimateTotal)}` : ''}` : ''}</span>}
+    >
+        <div>
           {step === 0 && (
-            <div className="space-y-4">
+            <div className="space-y-5 max-w-2xl">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Proposal name</label>
+                <label htmlFor="pw-name" className="block text-sm font-semibold text-gray-900 mb-1.5">Name of your proposal</label>
                 <input
+                  id="pw-name"
                   type="text"
                   value={form.name}
                   onChange={(e) => update('name', e.target.value)}
-                  placeholder="e.g. Summer event swag, Q3 onboarding kit"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="For example: Onboarding kit Q1, Summer event"
+                  className="w-full h-11 px-3.5 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">What's the occasion?</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {OCCASIONS.map((o) => (
-                    <button
-                      key={o}
-                      type="button"
-                      onClick={() => update('occasion', o)}
-                      className={`px-3 py-2 text-sm rounded-lg border text-left transition-colors ${
-                        form.occasion === o ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 hover:border-gray-300 text-gray-700'
-                      }`}
-                    >
-                      {o}
-                    </button>
-                  ))}
+                <p className="block text-sm font-semibold text-gray-900 mb-1.5">What is the occasion?</p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {OCCASIONS.map((o) => {
+                    const Icon = OCCASION_ICON[o] || MoreHorizontal
+                    const on = form.occasion === o
+                    return (
+                      <button
+                        key={o}
+                        type="button"
+                        onClick={() => update('occasion', o)}
+                        aria-pressed={on}
+                        className={`flex items-center gap-2.5 h-12 px-3 rounded-xl border text-left text-sm transition-colors bg-white ${on ? 'border-blue-600 ring-1 ring-blue-600 text-blue-700 font-semibold' : 'border-gray-200 hover:border-gray-300 text-gray-800'}`}
+                      >
+                        <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${on ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-500'}`}><Icon size={15} /></span>
+                        {o}
+                      </button>
+                    )
+                  })}
                 </div>
                 {form.occasion === 'Other' && (
                   <input
                     type="text"
                     value={form.occasion_other}
                     onChange={(e) => update('occasion_other', e.target.value)}
-                    placeholder="Tell us more"
-                    className="w-full mt-2 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="What is the occasion?"
+                    autoFocus
+                    className="w-full mt-2 h-11 px-3.5 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 )}
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
-                  <FileText size={14} />Brief
-                </label>
+                <label htmlFor="pw-brief" className="block text-sm font-semibold text-gray-900 mb-1.5">Your brief</label>
                 <textarea
+                  id="pw-brief"
                   value={form.brief_notes}
                   onChange={(e) => update('brief_notes', e.target.value)}
                   rows={5}
-                  placeholder="Tell us what you have in mind: brand tone, must-haves, references…"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Who is it for, the feeling you want, must-haves, examples you like. A few lines is enough."
+                  className="w-full px-3.5 py-3 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {BRIEF_STARTERS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => update('brief_notes', `${form.brief_notes.trim() ? `${form.brief_notes.replace(/\s+$/, '')}\n` : ''}${q} `)}
+                      className="h-8 px-3 rounded-full border border-gray-200 bg-white text-xs text-gray-700 hover:border-blue-300 hover:text-blue-700"
+                    >
+                      + {q}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
-                  <CalendarIcon size={14} />Target deadline <span className="text-xs font-normal text-gray-400 ml-1">(optional)</span>
+                <label htmlFor="pw-deadline" className="block text-sm font-semibold text-gray-900 mb-1.5">
+                  When must it be with you? <span className="font-normal text-gray-400">(optional)</span>
                 </label>
                 <input
+                  id="pw-deadline"
                   type="date"
                   value={form.deadline_at}
+                  min={new Date().toISOString().slice(0, 10)}
                   onChange={(e) => update('deadline_at', e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full sm:w-64 h-11 px-3.5 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                <p className="text-xs text-gray-500 mt-1.5">The date the merch must arrive, not the date of the event. We plan production back from it.</p>
               </div>
             </div>
           )}
@@ -1582,6 +1675,12 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                   <EstimateBreakdown itemsTotal={totalCents.total} hasTBD={totalCents.hasTBD} credit={creditApplied} deliveryFee={deliveryFee} vat={estimateVat} total={estimateTotal} />
                 )}
               </div>
+              {deadlineBeforeEta && (
+                <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                  <p className="text-sm text-amber-900">Your deadline is before the estimated delivery. Send the proposal anyway: your account manager looks for faster products or production.</p>
+                </div>
+              )}
               {orderEta && (
                 <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <div className="w-9 h-9 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
@@ -1759,18 +1858,15 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
 
           {step === 4 && (
             <div className="space-y-4">
-              <div className="bg-gray-50 rounded-lg p-4 space-y-3 text-sm">
-                <div><div className="text-xs text-gray-500">Name</div><div className="font-medium text-gray-900">{form.name}</div></div>
-                <div><div className="text-xs text-gray-500">Occasion</div><div className="text-gray-900">{form.occasion === 'Other' ? form.occasion_other : form.occasion}</div></div>
-                <div><div className="text-xs text-gray-500">Deadline</div><div className="text-gray-900">{form.deadline_at || 'No deadline'}</div></div>
+              <ReviewBlock title="Basics" onEdit={() => setStep(0)}>
+                <p className="text-[15px] font-semibold text-gray-900">{form.name}</p>
+                <p className="text-sm text-gray-600">{[occasionLabel, form.deadline_at ? `Must be with you by ${formatEtaDate(new Date(`${form.deadline_at}T00:00:00`))}` : 'No deadline'].join(' · ')}</p>
+                <p className="text-sm text-gray-800 whitespace-pre-wrap mt-2">{form.brief_notes}</p>
+              </ReviewBlock>
+              <ReviewBlock title={`Products (${items.length})`} onEdit={() => setStep(1)}>
                 <div>
-                  <div className="text-xs text-gray-500">Brief</div>
-                  <div className="text-gray-900 whitespace-pre-wrap">{form.brief_notes}</div>
-                </div>
-                <div>
-                  <div className="text-xs text-gray-500 mb-1">Items ({items.length})</div>
                   <Cart items={items} onUpdate={updateItem} onRemove={removeItem} />
-                  <EstimateBreakdown itemsTotal={totalCents.total} hasTBD={totalCents.hasTBD} credit={creditApplied} deliveryFee={deliveryFee} vat={estimateVat} total={estimateTotal} />
+                  {totalCents.total > 0 && <EstimateBreakdown itemsTotal={totalCents.total} hasTBD={totalCents.hasTBD} credit={creditApplied} deliveryFee={deliveryFee} vat={estimateVat} total={estimateTotal} />}
 
                   {/* Loyalty / merch credit — apply available balance to this proposal */}
                   {merchBalance > 0 && (
@@ -1825,44 +1921,27 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                     </div>
                   )}
                 </div>
-                <div>
-                  <div className="text-xs text-gray-500">Shipping</div>
-                  <div className="text-gray-900">{SHIPMENT_TYPES.find((s) => s.value === form.shipment_type)?.label}</div>
-                  {needsAddress && addressIds.length > 0 && (
-                    <div className="text-gray-600 text-xs mt-1">{addressIds.length} address{addressIds.length === 1 ? '' : 'es'} selected</div>
-                  )}
-                  {form.delivery_notes && <div className="text-gray-600 text-xs mt-1 whitespace-pre-wrap">{form.delivery_notes}</div>}
-                </div>
-                <div>
-                  <div className="text-xs text-gray-500">Team</div>
-                  <div className="text-gray-900 text-xs">
-                    {teamIds.length} {teamIds.length === 1 ? 'person' : 'people'}
-                  </div>
-                </div>
+              </ReviewBlock>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <ReviewBlock title="Delivery" onEdit={() => setStep(2)}>
+                  <p className="text-sm text-gray-900">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}</p>
+                  <p className="text-sm text-gray-600">{needsAddress ? (addressIds.length ? `${addressIds.length} address${addressIds.length === 1 ? '' : 'es'} chosen` : 'Address follows: we confirm it with you before shipping') : 'Stock goes into our warehouse'}</p>
+                  {form.delivery_notes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-wrap">{form.delivery_notes}</p>}
+                </ReviewBlock>
+                <ReviewBlock title="Team" onEdit={() => setStep(3)}>
+                  <p className="text-sm text-gray-900">{teamIds.length} {teamIds.length === 1 ? 'person' : 'people'} on this proposal</p>
+                  <p className="text-sm text-gray-600">They get the updates by email.</p>
+                </ReviewBlock>
               </div>
-              <p className="text-xs text-gray-500">
-                We'll create a design brief for each item. Your account manager will follow up within one business day.
-              </p>
+              <div className="rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-900">
+                <p className="font-semibold">What happens next</p>
+                <p className="mt-0.5">We make a design brief for every product and send you a quote. Your account manager follows up within one business day.</p>
+              </div>
               {error && <div className="text-sm text-red-600 bg-red-50 rounded-lg p-3">{error}</div>}
             </div>
           )}
         </div>
 
-        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-200 flex items-center justify-between">
-          <SecondaryButton onClick={step === 0 ? onClose : () => setStep(step - 1)} disabled={submitting}>
-            <ChevronLeft size={14} />{step === 0 ? 'Cancel' : 'Back'}
-          </SecondaryButton>
-          {step < STEPS.length - 1 ? (
-            <PrimaryButton onClick={() => setStep(step + 1)} disabled={!canAdvance()}>
-              Next<ChevronRight size={14} />
-            </PrimaryButton>
-          ) : (
-            <PrimaryButton onClick={submit} disabled={submitting}>
-              {submitting ? 'Submitting…' : 'Submit proposal'}
-            </PrimaryButton>
-          )}
-        </div>
-      </div>
-    </div>
+    </WizardShell>
   )
 }

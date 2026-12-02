@@ -897,7 +897,7 @@ function ProposalDetail({ proposal, company, contact, onClose }) {
   )
 }
 
-export default function ProposalsPage({ company, contact, onStartProposal, onOpenProject }) {
+export default function ProposalsPage({ company, contact, onStartProposal, onOpenProject, deepLinkId, clearDeepLink }) {
   const [rows, setRows] = useState([])
   const [projectsByProposalId, setProjectsByProposalId] = useState({})
   const [designsByProposalId, setDesignsByProposalId] = useState({})
@@ -948,6 +948,14 @@ export default function ProposalsPage({ company, contact, onStartProposal, onOpe
     })()
     return () => { cancelled = true }
   }, [company?.id])
+
+  // Opened from the Dashboard (Approve your quote / Review designs): open that proposal.
+  useEffect(() => {
+    if (!deepLinkId || !rows.length) return
+    const match = rows.find((r) => r.id === deepLinkId)
+    if (match) setSelected(match)
+    clearDeepLink?.()
+  }, [deepLinkId, rows]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // If a proposal is "project" stage, clicking it should navigate to the Projects tab.
   const openProposalOrProject = (p) => {

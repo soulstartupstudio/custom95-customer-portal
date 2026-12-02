@@ -252,99 +252,135 @@ export default function RestockModal({ company, inventory, preselectedInvIds, on
     }
   }
 
+  // Sections: what needs restocking first, then the rest of the warehouse, then products they
+  // ordered before that are not in stock with us (Dex, 2 Dec 2026 makeover).
+  const rankOf = (e) => (e.available === 0 ? 0 : e.available != null && e.available < LOW_STOCK_THRESHOLD ? 1 : e.available != null ? 2 : 3)
+  const sections = [
+    ['Needs restocking', 'Out of stock or below ' + LOW_STOCK_THRESHOLD + ' pieces', filtered.filter((e) => rankOf(e) <= 1)],
+    ['In your warehouse', 'Enough stock for now', filtered.filter((e) => rankOf(e) === 2)],
+    ['Ordered before', 'Not stored with us', filtered.filter((e) => rankOf(e) === 3)],
+  ].filter(([, , list]) => list.length)
+  const urgentKeys = entries.filter((e) => rankOf(e) <= 1).map((e) => e.key)
+  const allUrgentChosen = urgentKeys.length > 0 && urgentKeys.every((k) => selected.has(k))
+
   return (
     <div translate="no" className="notranslate fixed inset-0 z-50 bg-black/40 flex items-stretch sm:items-center justify-center sm:p-4" onClick={onClose}>
-      <div className="w-full max-w-2xl bg-white sm:rounded-xl shadow-xl h-full sm:h-auto sm:max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-              <Package size={18} className="text-blue-600" />Restock
-            </h2>
-            <p className="text-xs text-gray-500 mt-0.5">Do you want to add other items to this restock?</p>
+      <div className="w-full max-w-2xl bg-white sm:rounded-2xl shadow-xl h-full sm:h-auto sm:max-h-[88vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-gray-200">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600">Restock</p>
+              <h2 className="text-xl font-semibold text-gray-900 mt-0.5">What do you want to reorder?</h2>
+              <p className="text-sm text-gray-500 mt-1">Pick the products. In the next step you choose quantities and see the price. New stock goes straight into our warehouse.</p>
+            </div>
+            <button onClick={onClose} className="w-9 h-9 rounded-full hover:bg-gray-100 text-gray-500 flex items-center justify-center shrink-0" aria-label="Close"><X size={18} /></button>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+          <ol className="mt-4 flex items-center gap-2 text-xs">
+            {['Pick products', 'Quantities and price', 'We quote and produce'].map((t, i) => (
+              <li key={t} className="flex items-center gap-2 min-w-0">
+                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0 ${i === 0 ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-500'}`}>{i + 1}</span>
+                <span className={`truncate ${i === 0 ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{t}</span>
+                {i < 2 && <span className="w-4 sm:w-8 h-px bg-gray-200 shrink-0" />}
+              </li>
+            ))}
+          </ol>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-5 bg-gray-50">
           {loading ? (
-            <div className="text-sm text-gray-400 py-8 text-center">Loading your products…</div>
+            <div className="text-sm text-gray-400 py-10 text-center">Loading your products…</div>
           ) : entries.length === 0 ? (
-            <div className="text-sm text-gray-400 py-8 text-center border border-dashed border-gray-200 rounded-lg">
-              No previously ordered products found.
+            <div className="text-sm text-gray-500 py-10 text-center border border-dashed border-gray-200 rounded-xl bg-white">
+              No products ordered before. Start a new proposal to order something new.
             </div>
           ) : (
             <>
-              <div className="relative">
-                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search your products…"
-                  className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search your products"
+                    className="w-full h-10 pl-9 pr-3 rounded-full border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                {urgentKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelected((prev) => { const next = new Set(prev); urgentKeys.forEach((k) => (allUrgentChosen ? next.delete(k) : next.add(k))); return next })}
+                    className="h-10 px-4 rounded-full border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:border-blue-300"
+                  >
+                    {allUrgentChosen ? 'Clear what runs low' : `Select all that run low (${urgentKeys.length})`}
+                  </button>
+                )}
               </div>
-              <div className="space-y-1.5">
-                {filtered.map((e) => {
-                  const active = selected.has(e.key)
-                  const minPrice = minTierPrice(e.tiers)
-                  return (
-                    <button
-                      key={e.key}
-                      type="button"
-                      onClick={() => toggle(e.key)}
-                      className={`w-full flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors ${
-                        active ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300 bg-white'
-                      }`}
-                    >
-                      <div className={`w-5 h-5 rounded flex items-center justify-center flex-shrink-0 ring-1 ring-inset ${
-                        active ? 'bg-blue-600 ring-blue-600' : 'bg-white ring-gray-300'
-                      }`}>
-                        {active && <Check size={12} className="text-white" />}
-                      </div>
-                      <div className="w-10 h-10 rounded-md bg-gray-50 flex items-center justify-center overflow-hidden flex-shrink-0">
-                        {e.photo ? (
-                          <img src={e.photo} alt="" className="w-full h-full object-cover" onError={(ev) => { ev.target.style.display = 'none' }} />
-                        ) : (
-                          <Package size={16} className="text-gray-300" />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-gray-900 truncate">{e.name}</div>
-                        <div className="text-xs text-gray-500 truncate">
-                          {e.category || 'Product'}
-                          {e.available != null && (
-                            <span className={e.available === 0 ? 'text-red-600' : e.available < LOW_STOCK_THRESHOLD ? 'text-amber-600' : ''}>
-                              {' · '}{e.available === 0 ? 'Out of stock' : `${e.available} in stock`}
+              {sections.map(([title, hint, list]) => (
+                <section key={title}>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500 mb-2">{title} <span className="normal-case tracking-normal font-normal text-gray-400">· {hint}</span></p>
+                  <div className="grid gap-2">
+                    {list.map((e) => {
+                      const active = selected.has(e.key)
+                      const minPrice = minTierPrice(e.tiers)
+                      const lead = e.catalogueItem ? itemLeadDays(e.catalogueItem) : null
+                      const stockCls = e.available === 0 ? 'bg-red-50 text-red-700' : e.available != null && e.available < LOW_STOCK_THRESHOLD ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-gray-600'
+                      return (
+                        <button
+                          key={e.key}
+                          type="button"
+                          onClick={() => toggle(e.key)}
+                          aria-pressed={active}
+                          className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors bg-white ${active ? 'border-blue-500 ring-1 ring-blue-500' : 'border-gray-200 hover:border-gray-300'}`}
+                        >
+                          <span className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ring-1 ring-inset ${active ? 'bg-blue-600 ring-blue-600' : 'bg-white ring-gray-300'}`}>
+                            {active && <Check size={12} className="text-white" />}
+                          </span>
+                          <span className="w-12 h-12 rounded-lg bg-gray-50 flex items-center justify-center overflow-hidden shrink-0">
+                            {e.photo ? <img src={e.photo} alt="" className="w-full h-full object-cover" onError={(ev) => { ev.target.style.display = 'none' }} /> : <Package size={18} className="text-gray-300" />}
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            <span className="block text-sm font-semibold text-gray-900 truncate">{e.name}</span>
+                            <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                              {e.available != null && <span className={`px-2 py-0.5 rounded-full font-medium ${stockCls}`}>{e.available === 0 ? 'Out of stock' : `${e.available.toLocaleString('en-GB')} in stock`}</span>}
+                              {lead ? <span className="text-gray-500">Ready in about {Math.ceil(lead / 7)} weeks</span> : null}
                             </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-right flex-shrink-0">
-                        {minPrice != null ? (
-                          <div className="text-xs text-gray-500">from {formatCents(minPrice)}</div>
-                        ) : (
-                          <div className="text-xs text-gray-400 inline-flex items-center gap-1"><Sparkles size={10} />Price TBD</div>
-                        )}
-                      </div>
-                    </button>
-                  )
-                })}
-                {filtered.length === 0 && <div className="text-xs text-gray-400 p-6 text-center">No matches.</div>}
-              </div>
-              <p className="text-[11px] text-gray-400">
-                You can still add brand-new items (outside your previous orders) in the next step.
-              </p>
+                          </span>
+                          <span className="text-right shrink-0">
+                            {minPrice != null ? (
+                              <><span className="block text-[11px] text-gray-500">from</span><span className="block text-sm font-semibold text-gray-900">{formatCents(minPrice)}</span></>
+                            ) : (
+                              <span className="text-xs text-gray-500 inline-flex items-center gap-1"><Sparkles size={11} />We quote it</span>
+                            )}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+              ))}
+              {filtered.length === 0 && <div className="text-sm text-gray-500 p-6 text-center">Nothing matches your search.</div>}
+              <p className="text-xs text-gray-500">Something new? You can add other products in the next step too.</p>
             </>
           )}
-          {error && <div className="text-sm text-red-600 bg-red-50 rounded-lg p-2">{error}</div>}
+          {error && <div className="text-sm text-red-700 bg-red-50 rounded-lg p-3">{error}</div>}
         </div>
 
-        <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
-          <SecondaryButton onClick={onClose} disabled={starting}>Cancel</SecondaryButton>
-          <PrimaryButton onClick={start} disabled={!chosen.length || starting || loading}>
-            {starting ? 'Preparing…' : `Start restock proposal${chosen.length ? ` (${chosen.length})` : ''}`}<ArrowRight size={14} />
-          </PrimaryButton>
+        <div className="px-5 sm:px-6 py-4 border-t border-gray-200 flex items-center justify-between gap-3 bg-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="flex -space-x-2 shrink-0">
+              {chosen.slice(0, 4).map((e) => (
+                <span key={e.key} className="w-8 h-8 rounded-lg ring-2 ring-white bg-gray-100 overflow-hidden">{e.photo && <img src={e.photo} alt="" className="w-full h-full object-cover" />}</span>
+              ))}
+            </span>
+            <span className="text-sm text-gray-600 truncate">{chosen.length ? `${chosen.length} selected` : 'Nothing selected yet'}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <SecondaryButton onClick={onClose} disabled={starting}>Cancel</SecondaryButton>
+            <PrimaryButton onClick={start} disabled={!chosen.length || starting || loading}>
+              {starting ? 'Preparing…' : 'Next: quantities'}<ArrowRight size={14} />
+            </PrimaryButton>
+          </div>
         </div>
       </div>
     </div>

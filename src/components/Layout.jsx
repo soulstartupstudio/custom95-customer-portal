@@ -128,13 +128,19 @@ export default function Layout({ session, contact, company }) {
     setActiveTab(tab)
   }
   const clearDeepLink = () => setDeepLink(null)
+  // The Dashboard's empty-state button opens the wizard without needing a prop chain.
+  useEffect(() => {
+    const onStart = () => openWizard()
+    window.addEventListener('portal:start-proposal', onStart)
+    return () => window.removeEventListener('portal:start-proposal', onStart)
+  })
   const linkId = (tab) => (deepLink?.tab === tab ? deepLink.id : null)
 
   const renderContent = () => {
     if (warehouseOnly) return <WarehousePage company={company} contact={contact} warehouseOnly />
     switch (activeTab) {
-      case 'dashboard': return <DashboardPage key={refreshKey} session={session} contact={contact} company={company} navigate={setActiveTab} />
-      case 'proposals': return <ProposalsPage key={refreshKey} company={company} contact={contact} onStartProposal={openWizard} onOpenProject={(id) => navigateTo('projects', id)} />
+      case 'dashboard': return <DashboardPage key={refreshKey} session={session} contact={contact} company={company} navigate={setActiveTab} openRecord={navigateTo} />
+      case 'proposals': return <ProposalsPage key={refreshKey} company={company} contact={contact} onStartProposal={openWizard} onOpenProject={(id) => navigateTo('projects', id)} deepLinkId={linkId('proposals')} clearDeepLink={clearDeepLink} />
       case 'quotes': return <QuotesPage key={refreshKey} company={company} contact={contact} deepLinkId={linkId('quotes')} clearDeepLink={clearDeepLink} />
       case 'designs': return <DesignsPage key={refreshKey} company={company} contact={contact} deepLinkId={linkId('designs')} clearDeepLink={clearDeepLink} />
       case 'projects': return <ProjectsPage company={company} contact={contact} deepLinkId={linkId('projects')} deepLinkReview={deepLink?.tab === 'projects' ? deepLink?.review : null} clearDeepLink={clearDeepLink} />
@@ -254,7 +260,7 @@ export default function Layout({ session, contact, company }) {
         </div>
       </aside>
 
-      <main className="flex-1 md:ml-56 pt-14 md:pt-0">
+      <main className="flex-1 min-w-0 md:ml-56 pt-14 md:pt-0">
         <div className="p-4 sm:p-6 max-w-7xl">
           <Suspense fallback={<div className="py-20 flex justify-center"><Spinner /></div>}>
             {renderContent()}

@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import {
   Package, TruckIcon, X, AlertTriangle, Activity, Plus, MapPin, Zap, Clock,
   ExternalLink, User, Mail, Phone, Calendar, Filter, Search, ArrowRight, Download,
-  RefreshCw, XCircle, CheckCircle2, Warehouse, Undo2,
+  RefreshCw, XCircle, CheckCircle2, Warehouse, Undo2, ArrowDownToLine,
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState, Spinner, formatDate, formatCents, Badge, PrimaryButton, SecondaryButton } from '../components/ui'
 import RequestShipmentWizard from '../components/RequestShipmentWizard'
@@ -23,7 +23,7 @@ function ExportCsvButton({ filename, columns, rows, label = 'Download CSV' }) {
       onClick={() => downloadCsv(filename, toCsv(columns, rows))}
       disabled={disabled}
       title={disabled ? 'Nothing to export' : `Download ${rows.length} row${rows.length === 1 ? '' : 's'} as CSV`}
-      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-blue-400 hover:text-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
+      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-medium rounded-full border border-gray-200 bg-white text-gray-700 hover:border-blue-400 hover:text-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
     >
       <Download size={13} />{label}
     </button>
@@ -110,7 +110,7 @@ function InventoryCard({ item, incomingEta, onClick, onRestock }) {
 }
 
 // --- Inventory detail (enriched: destination + requester on movements) ---
-function InventoryDetail({ item, ordersById, addressesById, requestByOrderId, onClose, onRestock }) {
+function InventoryDetail({ item, ordersById, addressesById, requestByOrderId, onClose, onRestock, onShip }) {
   const [movements, setMovements] = useState([])
   useEffect(() => {
     supabase.from('warehouse_movements_client')
@@ -121,42 +121,51 @@ function InventoryDetail({ item, ordersById, addressesById, requestByOrderId, on
       .then(({ data }) => setMovements(data ?? []))
   }, [item.id])
 
+  const avail = item.available_qty ?? 0
+  const tone = avail === 0 ? 'text-red-600' : avail < LOW_STOCK_THRESHOLD ? 'text-amber-700' : 'text-gray-900'
   return (
     <div className="fixed inset-0 z-40 bg-black/30 flex justify-end" onClick={onClose}>
-      <div className="w-full max-w-xl bg-white h-full overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between sticky top-0 bg-white z-10">
-          <div>
-            <div className="text-xs text-gray-500">{item.sku || 'Inventory'}</div>
-            <h2 className="text-lg font-semibold text-gray-900">{item.product_name}</h2>
+      <div className="w-full max-w-xl bg-gray-50 h-full overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="px-5 sm:px-6 py-4 bg-white border-b border-gray-200 flex items-center justify-between gap-3 sticky top-0 z-10">
+          <div className="min-w-0">
+            <p className="text-xs text-gray-500">{[item.sku, warehouseName(item.warehouse_key)].filter(Boolean).join(' · ')}</p>
+            <h2 className="text-lg font-semibold text-gray-900 truncate">{item.product_name}{item.variant ? ` · ${item.variant}` : ''}</h2>
           </div>
-          <div className="flex items-center gap-2">
-            {onRestock && (
-              <button
-                type="button"
-                onClick={() => onRestock(item)}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded-lg"
-              >
-                <RefreshCw size={13} />Restock
-              </button>
-            )}
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
-          </div>
+          <button onClick={onClose} className="w-9 h-9 rounded-full hover:bg-gray-100 text-gray-500 flex items-center justify-center shrink-0" aria-label="Close"><X size={18} /></button>
         </div>
-        <div className="p-6 space-y-5">
-          {item.product_photo_url && (
-            <img src={item.product_photo_url} alt="" className="w-full rounded-lg border border-gray-200" onError={(e) => { e.target.style.display = 'none' }} />
-          )}
-          <div className="grid grid-cols-4 gap-2 text-center">
-            <div className="bg-gray-50 rounded-lg p-3"><div className="text-xs text-gray-500">On hand</div><div className="text-lg font-semibold text-gray-900">{item.on_hand_qty ?? 0}</div></div>
-            <div className="bg-blue-50 rounded-lg p-3"><div className="text-xs text-blue-600">Incoming</div><div className="text-lg font-semibold text-blue-700">{item.incoming_qty ?? 0}</div></div>
-            <div className="bg-amber-50 rounded-lg p-3"><div className="text-xs text-amber-600">Reserved</div><div className="text-lg font-semibold text-amber-700">{item.reserved_qty ?? 0}</div></div>
-            <div className="bg-green-50 rounded-lg p-3"><div className="text-xs text-green-600">Available</div><div className="text-lg font-semibold text-green-700">{item.available_qty ?? 0}</div></div>
+        <div className="p-5 sm:p-6 space-y-5">
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 flex gap-4">
+            <span className="w-28 h-28 rounded-xl bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
+              {item.product_photo_url ? <img src={item.product_photo_url} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none' }} /> : <Package size={28} className="text-gray-300" />}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-gray-500">Available to ship</p>
+              <p className={`text-3xl font-semibold tabular-nums ${tone}`}>{avail.toLocaleString('en-GB')}</p>
+              {item.description && <p className="text-sm text-gray-600 mt-1">{item.description}</p>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {onShip && avail > 0 && (
+                  <button type="button" onClick={() => onShip(item)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"><TruckIcon size={14} />Ship</button>
+                )}
+                {onRestock && (
+                  <button type="button" onClick={() => onRestock(item)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full border border-gray-200 bg-white text-gray-800 text-sm font-medium hover:bg-gray-50"><RefreshCw size={13} />Restock</button>
+                )}
+              </div>
+            </div>
           </div>
-          {item.description && <div className="text-sm text-gray-700">{item.description}</div>}
-          <div className="text-sm text-gray-600">Warehouse: <span className="text-gray-900">{warehouseName(item.warehouse_key)}</span></div>
-          {item.warehouse_location && (
-            <div className="text-sm text-gray-600">Location: <span className="text-gray-900">{item.warehouse_location}</span></div>
-          )}
+          <dl className="grid grid-cols-3 gap-2">
+            {[
+              ['In the warehouse', item.on_hand_qty ?? 0, 'All pieces we hold'],
+              ['Reserved', item.reserved_qty ?? 0, 'Set aside for requests'],
+              ['Arriving', item.incoming_qty ?? 0, 'On its way to us'],
+            ].map(([label, value, hint]) => (
+              <div key={label} className="bg-white rounded-xl border border-gray-200 p-3">
+                <dt className="text-[11px] text-gray-500">{label}</dt>
+                <dd className="text-lg font-semibold text-gray-900 tabular-nums">{Number(value).toLocaleString('en-GB')}</dd>
+                <dd className="text-[11px] text-gray-400">{hint}</dd>
+              </div>
+            ))}
+          </dl>
+          {item.warehouse_location && <p className="text-xs text-gray-500">Shelf location: {item.warehouse_location}</p>}
           <div>
             <div className="text-xs text-gray-500 mb-2 font-semibold">Recent movements</div>
             {movements.length === 0 ? (
@@ -419,39 +428,33 @@ function ShipmentDetail({ order, address, items, inventoryById, onClose }) {
 
 // --- Filters bar ---
 function FiltersBar({ products, productId, onProductChange, dateFrom, dateTo, onDateChange, extra }) {
+  // Quick periods; the date fields stay for a custom range.
+  const iso = (d) => d.toISOString().slice(0, 10)
+  const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d) }
+  const periods = [['30', 'Last 30 days', daysAgo(30)], ['90', 'Last 3 months', daysAgo(90)], ['365', 'Last 12 months', daysAgo(365)]]
+  const activePeriod = !dateTo && periods.find(([, , from]) => from === dateFrom)?.[0]
+  const field = 'h-9 px-3 rounded-full border border-gray-200 bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500'
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex items-center gap-1 text-xs text-gray-500"><Filter size={12} />Filter:</div>
-      <select
-        value={productId}
-        onChange={(e) => onProductChange(e.target.value)}
-        className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-      >
+      <select value={productId} onChange={(e) => onProductChange(e.target.value)} className={`${field} max-w-[240px]`} aria-label="Product">
         <option value="">All products</option>
         {products.map((p) => <option key={p.id} value={p.id}>{p.product_name}{p.variant ? ` · ${p.variant}` : ''}</option>)}
       </select>
-      <input
-        type="date"
-        value={dateFrom}
-        onChange={(e) => onDateChange({ from: e.target.value, to: dateTo })}
-        className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-      />
-      <span className="text-gray-400 text-xs">→</span>
-      <input
-        type="date"
-        value={dateTo}
-        onChange={(e) => onDateChange({ from: dateFrom, to: e.target.value })}
-        className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-      />
-      {(productId || dateFrom || dateTo) && (
-        <button
-          onClick={() => { onProductChange(''); onDateChange({ from: '', to: '' }) }}
-          className="text-xs text-gray-500 hover:text-gray-700 ml-1"
-        >
-          Clear
+      {periods.map(([id, label, from]) => (
+        <button key={id} type="button" onClick={() => onDateChange(activePeriod === id ? { from: '', to: '' } : { from, to: '' })}
+          className={`h-9 px-3.5 rounded-full text-sm font-medium border transition-colors ${activePeriod === id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'}`}>
+          {label}
         </button>
+      ))}
+      <span className="inline-flex items-center gap-1.5">
+        <input type="date" value={dateFrom} onChange={(e) => onDateChange({ from: e.target.value, to: dateTo })} className={field} aria-label="From" />
+        <span className="text-gray-400 text-sm">to</span>
+        <input type="date" value={dateTo} onChange={(e) => onDateChange({ from: dateFrom, to: e.target.value })} className={field} aria-label="To" />
+      </span>
+      {(productId || dateFrom || dateTo) && (
+        <button onClick={() => { onProductChange(''); onDateChange({ from: '', to: '' }) }} className="h-9 px-2 text-sm text-gray-500 hover:text-gray-800">Clear</button>
       )}
-      {extra}
+      <div className="ml-auto">{extra}</div>
     </div>
   )
 }
@@ -459,6 +462,207 @@ function FiltersBar({ products, productId, onProductChange, dateFrom, dateTo, on
 // --- Main page ---
 // warehouseOnly: a team member with warehouse-only access — their shared items with what's left
 // of their allowance; no restock / proposals (Team access).
+// ── Warehouse makeover helpers (Dex, 2 Dec 2026) ─────────────────────────────
+
+const SIZE_RANK = ['XXXS', '3XS', 'XXS', '2XS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL']
+const sizeRank = (v) => { const i = SIZE_RANK.indexOf(String(v || '').toUpperCase()); return i < 0 ? 99 : i }
+
+// One card per product: size/colour variants of the same product in the same warehouse together.
+function groupProducts(items) {
+  const map = new Map()
+  for (const i of items) {
+    const key = `${i.product_name}|${i.warehouse_key || ''}`
+    if (!map.has(key)) map.set(key, { key, name: i.product_name, warehouseKey: i.warehouse_key, photo: i.product_photo_url, variants: [] })
+    const g = map.get(key)
+    g.variants.push(i)
+    if (!g.photo && i.product_photo_url) g.photo = i.product_photo_url
+  }
+  for (const g of map.values()) g.variants.sort((a, b) => sizeRank(a.variant) - sizeRank(b.variant) || String(a.variant || '').localeCompare(String(b.variant || '')))
+  return [...map.values()]
+}
+
+const DONE_STATUSES = ['delivered', 'cancelled', 'completed', 'received', 'returned']
+const isDoneStatus = (s) => DONE_STATUSES.includes(String(s || '').toLowerCase())
+const SHIP_STATUS = {
+  pending: ['Requested', 'bg-gray-100 text-gray-700'],
+  approved: ['Approved', 'bg-blue-50 text-blue-700'],
+  picking: ['Being picked', 'bg-amber-50 text-amber-800'],
+  packing: ['Being packed', 'bg-amber-50 text-amber-800'],
+  ready: ['Ready to ship', 'bg-amber-50 text-amber-800'],
+  shipped: ['Shipped', 'bg-blue-50 text-blue-700'],
+  in_transit: ['In transit', 'bg-blue-50 text-blue-700'],
+  delivered: ['Delivered', 'bg-green-50 text-green-700'],
+  received: ['Received', 'bg-green-50 text-green-700'],
+  cancelled: ['Cancelled', 'bg-gray-100 text-gray-500'],
+}
+function ShipStatus({ status }) {
+  const key = String(status || '').toLowerCase().replace(/\s+/g, '_')
+  const [label, cls] = SHIP_STATUS[key] || [String(status || '').replace(/_/g, ' '), 'bg-gray-100 text-gray-700']
+  return <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${cls}`}>{label}</span>
+}
+const placeOf = (addr) => (addr ? (addr.label || [addr.city, addr.country].filter(Boolean).join(', ')) : null)
+const trackHref = (u) => (u.startsWith('http') ? u : `https://${u}`)
+
+function stockTone(avail) {
+  if (avail === 0) return { label: 'Out of stock', pill: 'bg-red-50 text-red-700', num: 'text-red-600' }
+  if (avail < LOW_STOCK_THRESHOLD) return { label: 'Running low', pill: 'bg-amber-50 text-amber-800', num: 'text-amber-700' }
+  return { label: 'In stock', pill: 'bg-green-50 text-green-700', num: 'text-gray-900' }
+}
+
+function ProductCard({ group, incomingEtaByInv, onOpen, onShip, onRestock }) {
+  const vs = group.variants
+  const available = vs.reduce((s, v) => s + (v.available_qty ?? 0), 0)
+  const incoming = vs.reduce((s, v) => s + (v.incoming_qty ?? 0), 0)
+  const eta = vs.map((v) => incomingEtaByInv[v.id]).filter(Boolean).sort()[0]
+  const worst = Math.min(...vs.map((v) => v.available_qty ?? 0))
+  const tone = stockTone(vs.length > 1 ? worst : available)
+  const hasVariants = vs.length > 1 || !!vs[0].variant
+  const allowance = vs.find((v) => v.allowance_qty != null)
+  const dept = vs.find((v) => v.dept_allowance_qty != null)
+  return (
+    <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden flex flex-col hover:border-blue-300 hover:shadow-sm transition-all">
+      <button type="button" onClick={() => onOpen(vs[0])} className="flex gap-4 p-4 text-left">
+        <span className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
+          {group.photo ? <img src={group.photo} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none' }} /> : <Package size={28} className="text-gray-300" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${tone.pill}`}>{tone.label}{vs.length > 1 && worst < LOW_STOCK_THRESHOLD ? ' (some sizes)' : ''}</span>
+          <span className="block text-[15px] font-semibold text-gray-900 mt-1.5 leading-snug">{group.name}</span>
+          <span className="mt-0.5 text-xs text-gray-500 inline-flex items-center gap-1"><Warehouse size={11} className="shrink-0" />{warehouseName(group.warehouseKey)}</span>
+          <span className="block mt-2">
+            <span className={`text-2xl font-semibold tabular-nums ${vs.length > 1 ? 'text-gray-900' : tone.num}`}>{available.toLocaleString('en-GB')}</span>
+            <span className="text-sm text-gray-500"> available</span>
+          </span>
+          {incoming > 0 && (
+            <span className="block text-xs text-blue-700 mt-0.5">+{incoming.toLocaleString('en-GB')} arriving{eta ? ` ${formatDate(eta)}` : ''}</span>
+          )}
+        </span>
+      </button>
+      {hasVariants && (
+        <div className="px-4 pb-3 flex flex-wrap gap-1.5">
+          {vs.map((v) => {
+            const a = v.available_qty ?? 0
+            const cls = a === 0 ? 'border-red-200 bg-red-50 text-red-700' : a < LOW_STOCK_THRESHOLD ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-800'
+            return (
+              <button key={v.id} type="button" onClick={() => onOpen(v)} className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border text-xs ${cls}`} title={`${v.variant || 'Standard'}: ${a} available`}>
+                <span className="font-semibold">{v.variant || 'Standard'}</span><span className="tabular-nums">{a}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {(allowance || dept) && (
+        <div className="px-4 pb-3 text-xs space-y-0.5">
+          {allowance && <p className="text-blue-700">Your allowance: {vs.reduce((s, v) => s + (v.allowance_left ?? 0), 0)} of {vs.reduce((s, v) => s + (v.allowance_qty ?? 0), 0)} left</p>}
+          {dept && <p className="text-indigo-700">Department: {vs.reduce((s, v) => s + (v.dept_allowance_left ?? 0), 0)} of {vs.reduce((s, v) => s + (v.dept_allowance_qty ?? 0), 0)} left</p>}
+        </div>
+      )}
+      <div className="mt-auto grid grid-cols-2 border-t border-gray-100">
+        <button type="button" onClick={onShip} disabled={available === 0} className="h-11 inline-flex items-center justify-center gap-1.5 text-sm font-medium text-blue-600 hover:bg-blue-50 disabled:text-gray-300 disabled:hover:bg-transparent">
+          <TruckIcon size={15} />Ship
+        </button>
+        {onRestock ? (
+          <button type="button" onClick={onRestock} className="h-11 inline-flex items-center justify-center gap-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 border-l border-gray-100">
+            <RefreshCw size={14} />Restock
+          </button>
+        ) : (
+          <button type="button" onClick={() => onOpen(vs[0])} className="h-11 inline-flex items-center justify-center gap-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 border-l border-gray-100">
+            Details<ArrowRight size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ShipmentRow({ order: o, address, movements, inventoryById, onOpen }) {
+  const inbound = o.order_type === 'inbound'
+  const ret = isReturnOrder(o)
+  const units = movements.reduce((s, m) => s + Math.abs(m.quantity || 0), 0)
+  const names = [...new Set(movements.map((m) => inventoryById[m.inventory_item_id]?.product_name).filter(Boolean))]
+  const photos = [...new Set(movements.map((m) => inventoryById[m.inventory_item_id]?.product_photo_url).filter(Boolean))].slice(0, 3)
+  const title = eventNameOf(o) || (ret ? 'Return to our warehouse' : inbound ? 'Stock arriving at our warehouse' : `To ${placeOf(address) || 'your address'}`)
+  const done = isDoneStatus(o.status)
+  const dateLabel = done ? (o.delivered_at || o.eta ? `${inbound ? 'Received' : 'Delivered'} ${formatDate(o.delivered_at || o.eta)}` : null) : (o.eta ? `Expected ${formatDate(o.eta)}` : null)
+  return (
+    <li>
+      <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen() }} className="flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-4 hover:bg-gray-50 cursor-pointer">
+        <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${inbound ? 'bg-green-50 text-green-600' : 'bg-blue-50 text-blue-600'}`}>
+          {ret ? <Undo2 size={18} /> : inbound ? <ArrowDownToLine size={18} /> : <TruckIcon size={18} />}
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[15px] font-semibold text-gray-900 truncate">{title}</span>
+          <span className="block text-sm text-gray-500 truncate">
+            #{o.order_number}{names.length ? ` · ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}` : ''}{units ? ` · ${units.toLocaleString('en-GB')} pcs` : ''}
+          </span>
+        </span>
+        <span className="hidden md:flex -space-x-2 shrink-0">
+          {photos.map((p) => <img key={p} src={p} alt="" className="w-8 h-8 rounded-lg object-cover ring-2 ring-white bg-gray-50" />)}
+        </span>
+        <span className="text-right shrink-0">
+          <ShipStatus status={o.status} />
+          {dateLabel && <span className="block text-xs text-gray-500 mt-1">{dateLabel}</span>}
+        </span>
+        {o.tracking_url ? (
+          <a href={trackHref(o.tracking_url)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="hidden sm:inline-flex items-center gap-1 h-8 px-3 rounded-full border border-gray-200 text-sm text-blue-600 hover:bg-blue-50 shrink-0">
+            <ExternalLink size={13} />Track
+          </a>
+        ) : <ArrowRight size={16} className="text-gray-300 shrink-0" />}
+      </div>
+    </li>
+  )
+}
+
+function MovementList({ movements, orders, addressesById, inventoryById, onOpenOrder }) {
+  const byDay = []
+  for (const m of movements) {
+    const day = String(m.movement_date || '').slice(0, 10)
+    const last = byDay[byDay.length - 1]
+    if (last && last.day === day) last.items.push(m)
+    else byDay.push({ day, items: [m] })
+  }
+  return (
+    <div className="space-y-5">
+      {byDay.map(({ day, items }) => (
+        <section key={day}>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500 mb-2">{formatDate(day)}</p>
+          <ul className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+            {items.map((m) => {
+              const inv = inventoryById[m.inventory_item_id]
+              const order = m.warehouse_order_id ? orders.find((o) => o.id === m.warehouse_order_id) : null
+              const addr = order?.shipping_address_id ? addressesById[order.shipping_address_id] : null
+              const isIn = m.movement_type === 'inbound'
+              const what = m.is_reserved
+                ? `Reserved${m.reservation_label ? ` for ${m.reservation_label}` : ''}`
+                : isIn ? (order && !isDoneStatus(order.status) ? 'On its way to our warehouse' : isReturnOrder(order) ? 'Came back from a return' : 'Arrived at our warehouse')
+                : m.movement_type === 'outbound' ? `Shipped${placeOf(addr) ? ` to ${placeOf(addr)}` : ''}`
+                : String(m.movement_type || '').replace(/_/g, ' ')
+              const who = m.actor_role === 'customer' && m.actor_display_name ? ` · by ${m.actor_display_name}` : ''
+              return (
+                <li key={m.id} className="flex items-center gap-3 px-4 sm:px-5 py-3">
+                  <span className="w-10 h-10 rounded-lg bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
+                    {inv?.product_photo_url ? <img src={inv.product_photo_url} alt="" className="w-full h-full object-cover" /> : <Package size={16} className="text-gray-300" />}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-medium text-gray-900 truncate">{inv?.product_name || 'Product'}{inv?.variant ? ` · ${inv.variant}` : ''}</span>
+                    <span className="block text-xs text-gray-500 truncate">
+                      {what}{who}
+                      {order && <> · <button onClick={() => onOpenOrder(order, addr)} className="text-blue-600 hover:underline">#{order.order_number}</button></>}
+                    </span>
+                  </span>
+                  <span className={`text-[15px] font-semibold tabular-nums shrink-0 ${isIn && order && !isDoneStatus(order.status) ? 'text-blue-600' : isIn ? 'text-green-700' : m.is_reserved ? 'text-amber-700' : 'text-gray-900'}`}>
+                    {isIn ? '+' : '−'}{Math.abs(m.quantity || 0).toLocaleString('en-GB')}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}
+
 export default function WarehousePage({ company, contact, onStartProposalWithItems, warehouseOnly = false }) {
   const [tab, setTab] = useState('inventory')
   const [inventory, setInventory] = useState([])
@@ -476,6 +680,9 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
   const [wizardOpen, setWizardOpen] = useState(false)
   const [restockFor, setRestockFor] = useState(null) // array of inventory ids to preselect in the restock modal
   const [refresh, setRefresh] = useState(0)
+  const [shipPreselect, setShipPreselect] = useState(null) // inventory rows to start a shipment with
+  const [invSearch, setInvSearch] = useState('')
+  const [invFilter, setInvFilter] = useState('all') // all | low | out | incoming
 
   // Filters (apply to movements + shipments tabs)
   const [productFilter, setProductFilter] = useState('')
@@ -695,129 +902,167 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
     { header: 'Notes', value: (r) => r.notes },
   ]
 
+  // ── Warehouse makeover (Dex, 2 Dec 2026): hero with the stock at a glance, one restock card,
+  // products grouped with their sizes, shipments as a readable list, movements per day. ──
+  // Products that need attention first (out of stock, then running low), then A–Z.
+  const urgency = (g) => { const w = Math.min(...g.variants.map((v) => v.available_qty ?? 0)); return w === 0 ? 0 : w < LOW_STOCK_THRESHOLD ? 1 : 2 }
+  const products = groupProducts(stockItems).sort((a, b) => urgency(a) - urgency(b) || a.name.localeCompare(b.name))
+  // Stock already on its way does not need another restock.
+  const needsRestock = [...outOfStock, ...runningLow].filter((i) => !((i.incoming_qty ?? 0) > 0))
+  const restockOut = needsRestock.filter((i) => (i.available_qty ?? 0) === 0)
+  const restockProducts = groupProducts(needsRestock)
+  const unitsAvailable = stockItems.reduce((s, i) => s + (i.available_qty ?? 0), 0)
+  const unitsIncoming = stockItems.reduce((s, i) => s + (i.incoming_qty ?? 0), 0)
+  const nextIncoming = Object.values(incomingEtaByInv).sort()[0] || null
+  const outboundOpen = orders.filter((o) => o.order_type === 'outbound' && !isDoneStatus(o.status))
+  const q = invSearch.trim().toLowerCase()
+  const visibleProducts = products.filter((g) => {
+    if (q && !`${g.name} ${g.variants.map((v) => `${v.variant || ''} ${v.sku || ''}`).join(' ')}`.toLowerCase().includes(q)) return false
+    if (invFilter === 'low') return g.variants.some((v) => (v.available_qty ?? 0) > 0 && (v.available_qty ?? 0) < LOW_STOCK_THRESHOLD)
+    if (invFilter === 'out') return g.variants.some((v) => (v.available_qty ?? 0) === 0)
+    if (invFilter === 'incoming') return g.variants.some((v) => (v.incoming_qty ?? 0) > 0)
+    return true
+  })
+  const openShip = (variants) => { setShipPreselect(variants || null); setWizardOpen(true) }
+  const TABS = [
+    { id: 'inventory', label: 'Stock', count: products.length },
+    { id: 'requests', label: 'My requests', count: requests.length, dot: pendingRequests > 0 },
+    { id: 'orders', label: 'Shipments', count: orders.length },
+    { id: 'movements', label: 'Movements', count: movements.length },
+    { id: 'spend', label: 'Shipping costs' },
+  ]
+
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Warehouse"
-        subtitle="Your stock, shipments and requests."
-        action={
-          <div className="flex items-center gap-2">
-            {canRestock && inventory.length > 0 && (
-              <SecondaryButton onClick={() => openRestock([...outOfStock, ...runningLow])}>
-                <RefreshCw size={14} />Restock
-              </SecondaryButton>
+      <section className="relative overflow-hidden rounded-2xl bg-blue-600 text-white p-6 sm:p-8">
+        <div className="relative z-10">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/70">Warehouse · {company?.name}</p>
+          <h1 className="font-display uppercase text-[30px] sm:text-[40px] leading-none mt-3">Your stock</h1>
+          <p className="text-lg sm:text-xl font-semibold mt-4">
+            {stockItems.length === 0 ? 'No stock with us yet'
+              : restockProducts.length ? `${restockProducts.length} ${restockProducts.length === 1 ? 'product needs' : 'products need'} restocking`
+              : 'All stock is at a healthy level'}
+          </p>
+          <p className="text-sm text-white/80 mt-1">
+            {stockItems.length === 0 ? 'Stock shows up here as soon as it arrives at our warehouse.' : 'Ship anything in stock to any address. We pick, pack and send it.'}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button onClick={() => openShip(null)} className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-white text-blue-700 text-sm font-semibold hover:bg-blue-50">
+              <TruckIcon size={16} />Request a shipment<ArrowRight size={15} />
+            </button>
+            {canRestock && stockItems.length > 0 && (
+              <button onClick={() => openRestock(needsRestock)} className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-white/10 ring-1 ring-white/30 text-white text-sm font-semibold hover:bg-white/15">
+                <RefreshCw size={15} />Restock
+              </button>
             )}
-            <PrimaryButton onClick={() => setWizardOpen(true)}>
-              <Plus size={16} />Request shipment
-            </PrimaryButton>
           </div>
-        }
-      />
+          <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-2">
+            {[
+              ['Available now', `${unitsAvailable.toLocaleString('en-GB')} pcs`, `${products.length} product${products.length === 1 ? '' : 's'}`, () => { setTab('inventory'); setInvFilter('all') }],
+              ['Arriving', unitsIncoming ? `+${unitsIncoming.toLocaleString('en-GB')} pcs` : 'Nothing', nextIncoming ? `First on ${formatDate(nextIncoming)}` : 'No stock on its way', () => { setTab('inventory'); setInvFilter('incoming') }],
+              ['Shipments under way', outboundOpen.length, outboundOpen.length ? 'Follow them in Shipments' : 'None right now', () => setTab('orders')],
+              ['Needs restocking', restockProducts.length, needsRestock.length ? `${groupProducts(restockOut).length} out of stock` : 'All good', () => { setTab('inventory'); setInvFilter(restockOut.length ? 'out' : 'low') }],
+            ].map(([label, value, sub, onClick]) => (
+              <button key={label} onClick={onClick} className="min-w-0 text-left rounded-xl bg-white/10 hover:bg-white/15 ring-1 ring-white/15 px-3.5 py-3 transition-colors">
+                <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white/65">{label}</span>
+                <span className="block text-[17px] font-semibold mt-0.5 truncate">{value}</span>
+                <span className="block text-[11px] text-white/65 truncate">{sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div aria-hidden="true" className="absolute -right-24 -top-24 w-80 h-80 rounded-full bg-white/[0.06]" />
+        <div aria-hidden="true" className="absolute -right-10 -bottom-32 w-72 h-72 rounded-full bg-white/[0.05]" />
+      </section>
 
       {!warehouseOnly && !hasPartnerPlan(company) && <PartnerPlanUpsell variant="banner" feature="Warehousing" icon={Warehouse} />}
 
-      {(runningLow.length > 0 || outOfStock.length > 0) && (
-        <div className="space-y-2">
-          {runningLow.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
-              <AlertTriangle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-amber-900">
-                  {runningLow.length} {runningLow.length === 1 ? 'item' : 'items'} running low
-                </div>
-                <div className="text-xs text-amber-700 mt-0.5 truncate">
-                  {runningLow.slice(0, 3).map((i) => i.product_name).join(', ')}{runningLow.length > 3 ? ` and ${runningLow.length - 3} more` : ''}
-                </div>
+      {canRestock && restockProducts.length > 0 && (
+        <section className="bg-white rounded-2xl border border-amber-200 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-start gap-3">
+              <span className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0"><AlertTriangle size={18} /></span>
+              <div>
+                <p className="text-[15px] font-semibold text-gray-900">Running low: restock in time</p>
+                <p className="text-sm text-gray-500">Below {LOW_STOCK_THRESHOLD} pieces. Restocking takes a few weeks, so reorder before you run out.</p>
               </div>
-              {canRestock && (
-                <button
-                  type="button"
-                  onClick={() => openRestock(runningLow)}
-                  className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white hover:bg-amber-700"
-                >
-                  <RefreshCw size={12} />Restock
-                </button>
-              )}
             </div>
-          )}
-          {outOfStock.length > 0 && (
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
-              <XCircle size={18} className="text-red-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-red-900">
-                  {outOfStock.length} {outOfStock.length === 1 ? 'item' : 'items'} out of stock
-                </div>
-                <div className="text-xs text-red-700 mt-0.5 truncate">
-                  {outOfStock.slice(0, 3).map((i) => i.product_name).join(', ')}{outOfStock.length > 3 ? ` and ${outOfStock.length - 3} more` : ''}
-                </div>
-              </div>
-              {canRestock && (
-                <button
-                  type="button"
-                  onClick={() => openRestock(outOfStock)}
-                  className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700"
-                >
-                  <RefreshCw size={12} />Restock
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+            <button onClick={() => openRestock(needsRestock)} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
+              <RefreshCw size={14} />Restock {restockProducts.length === 1 ? 'it' : `these ${restockProducts.length}`}
+            </button>
+          </div>
+          <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
+            {restockProducts.map((g) => (
+              <button key={g.key} onClick={() => setSelectedInv(g.variants[0])} className="shrink-0 flex items-center gap-2.5 rounded-xl border border-gray-200 bg-gray-50 hover:border-blue-300 pl-1.5 pr-3 py-1.5 text-left">
+                <span className="w-10 h-10 rounded-lg bg-white overflow-hidden flex items-center justify-center shrink-0">
+                  {g.photo ? <img src={g.photo} alt="" className="w-full h-full object-cover" /> : <Package size={16} className="text-gray-300" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-gray-900 max-w-[180px] truncate">{g.name}</span>
+                  <span className="block text-xs">
+                    {g.variants.map((v, i) => (
+                      <span key={v.id} className={(v.available_qty ?? 0) === 0 ? 'text-red-600' : 'text-amber-700'}>
+                        {i > 0 && <span className="text-gray-300"> · </span>}{v.variant ? `${v.variant} ` : ''}{(v.available_qty ?? 0) === 0 ? 'out' : `${v.available_qty} left`}
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
-      <div className="flex gap-1 border-b border-gray-200 overflow-x-auto">
-        {[
-          { id: 'inventory', label: `Inventory (${stockItems.length})` },
-          { id: 'requests', label: `My requests${pendingRequests > 0 ? ` · ${pendingRequests}` : ''} (${requests.length})` },
-          { id: 'orders', label: `Shipments (${orders.length})` },
-          { id: 'spend', label: 'Shipping costs' },
-          { id: 'movements', label: `Movements (${movements.length})` },
-        ].map((t) => (
+      <div className="flex gap-1 p-1 bg-white border border-gray-200 rounded-full w-fit max-w-full overflow-x-auto">
+        {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              tab === t.id ? 'text-blue-600 border-blue-600' : 'text-gray-500 border-transparent hover:text-gray-700'
-            }`}
+            className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-sm font-medium transition-colors ${tab === t.id ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
           >
             {t.label}
+            {t.count != null && <span className={`text-xs tabular-nums ${tab === t.id ? 'text-white/70' : 'text-gray-400'}`}>{t.count}</span>}
+            {t.dot && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" aria-label="Waiting for review" />}
           </button>
         ))}
       </div>
 
       {tab === 'inventory' && (
         stockItems.length === 0 ? (
-          <EmptyState icon={Package} title="No inventory" description="Stock will appear here once items are received." />
+          <EmptyState icon={Package} title="No stock yet" description="Stock shows up here as soon as it arrives at our warehouse. Choose Store in warehouse when you start a proposal." />
         ) : (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-gray-500">Current stock — {stockItems.length} item{stockItems.length === 1 ? '' : 's'}</span>
-              <ExportCsvButton filename={`${slug}-inventory-${today}.csv`} columns={inventoryCsvColumns} rows={stockItems} />
-            </div>
-            {[
-              { id: 'out', label: 'Out of stock', icon: XCircle, iconClass: 'text-red-500', items: outOfStock },
-              { id: 'low', label: 'Running low', icon: AlertTriangle, iconClass: 'text-amber-500', items: runningLow },
-              { id: 'ok', label: 'In stock', icon: CheckCircle2, iconClass: 'text-green-500', items: inStock },
-            ].filter((s) => s.items.length > 0).map((s) => (
-              <div key={s.id}>
-                <div className="flex items-center gap-2 pb-2 border-b border-gray-200 mb-4">
-                  <s.icon size={14} className={s.iconClass} />
-                  <span className="text-sm font-semibold text-gray-900">{s.label}</span>
-                  <span className="text-xs text-gray-400">({s.items.length})</span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {s.items.map((i) => (
-                    <InventoryCard
-                      key={i.id}
-                      item={i}
-                      incomingEta={incomingEtaByInv[i.id]}
-                      onClick={() => setSelectedInv(i)}
-                      onRestock={canRestock ? (item) => openRestock([item]) : undefined}
-                    />
-                  ))}
-                </div>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input value={invSearch} onChange={(e) => setInvSearch(e.target.value)} placeholder="Search your stock" className="w-full h-10 pl-9 pr-3 rounded-full border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
-            ))}
+              {[
+                ['all', 'All'],
+                ['low', `Running low${runningLow.length ? ` · ${groupProducts(runningLow).length}` : ''}`],
+                ['out', `Out of stock${outOfStock.length ? ` · ${groupProducts(outOfStock).length}` : ''}`],
+                ['incoming', 'Arriving'],
+              ].map(([id, label]) => (
+                <button key={id} onClick={() => setInvFilter(id)} className={`h-9 px-3.5 rounded-full text-sm font-medium border transition-colors ${invFilter === id ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'}`}>{label}</button>
+              ))}
+              <div className="ml-auto"><ExportCsvButton filename={`${slug}-inventory-${today}.csv`} columns={inventoryCsvColumns} rows={stockItems} /></div>
+            </div>
+            {visibleProducts.length === 0 ? (
+              <EmptyState icon={Search} title="Nothing matches" description="Try another search or filter." />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {visibleProducts.map((g) => (
+                  <ProductCard
+                    key={g.key}
+                    group={g}
+                    incomingEtaByInv={incomingEtaByInv}
+                    onOpen={(v) => setSelectedInv(v)}
+                    onShip={() => openShip(g.variants.filter((v) => (v.available_qty ?? 0) > 0))}
+                    onRestock={canRestock ? () => openRestock(g.variants) : undefined}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )
       )}
@@ -827,18 +1072,13 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
           <EmptyState
             icon={TruckIcon}
             title="No shipment requests yet"
-            description="Request a shipment from your stock — we'll reserve the items and handle fulfilment."
-            action={<PrimaryButton onClick={() => setWizardOpen(true)}><Plus size={16} />Request shipment</PrimaryButton>}
+            description="Request a shipment from your stock. We reserve the items, pack them and send them to the address you choose."
+            action={<PrimaryButton onClick={() => openShip(null)}><Plus size={16} />Request a shipment</PrimaryButton>}
           />
         ) : (
-          <div className="space-y-3">
+          <div className="grid gap-3 lg:grid-cols-2">
             {requests.map((r) => (
-              <RequestCard
-                key={r.id}
-                request={r}
-                items={requestItems[r.id]}
-                onClick={() => setSelectedRequest({ request: r, items: requestItems[r.id] })}
-              />
+              <RequestCard key={r.id} request={r} items={requestItems[r.id]} onClick={() => setSelectedRequest({ request: r, items: requestItems[r.id] })} />
             ))}
           </div>
         )
@@ -856,63 +1096,31 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
             extra={<ExportCsvButton filename={`${slug}-shipments-${today}${periodTag}.csv`} columns={orderCsvColumns} rows={orderExportRows} />}
           />
           {filteredOrders.length === 0 ? (
-            <EmptyState icon={TruckIcon} title={orders.length === 0 ? 'No shipments' : 'Nothing matches your filters'} description={orders.length === 0 ? 'Confirmed shipments will appear here once processed.' : 'Adjust filters to see more.'} />
+            <EmptyState icon={TruckIcon} title={orders.length === 0 ? 'No shipments yet' : 'Nothing matches your filters'} description={orders.length === 0 ? 'Shipments to your addresses and stock arriving at our warehouse show up here.' : 'Change the filters to see more.'} />
           ) : (
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 border-b border-gray-100">
-                  <tr>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">#</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Type</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Destination</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Items</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Status</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">ETA</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Tracking</th>
-                    <th className="w-10"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredOrders.map((o) => {
-                    const addr = o.shipping_address_id ? addressesById[o.shipping_address_id] : null
-                    const ms = shipmentMovements[o.id] ?? []
-                    const itemCount = ms.length
-                    const totalQty = ms.reduce((s, m) => s + Math.abs(m.quantity || 0), 0)
-                    return (
-                      <tr key={o.id} onClick={() => setSelectedShipment({ order: o, address: addr, items: ms })} className="border-b border-gray-50 last:border-0 cursor-pointer hover:bg-blue-50/30">
-                        <td className="px-5 py-3 text-gray-500">
-                          #{o.order_number}
-                          {eventNameOf(o) && <div className="text-xs text-gray-900 font-medium max-w-[160px] truncate" title={o.event_name}>{o.event_name}</div>}
-                        </td>
-                        <td className="px-5 py-3 text-gray-900">{orderTypeLabel(o)}</td>
-                        <td className="px-5 py-3 text-gray-700 text-xs truncate max-w-[200px]">
-                          {addr ? (addr.label || [addr.city, addr.country].filter(Boolean).join(', ')) : '—'}
-                        </td>
-                        <td className="px-5 py-3 text-xs text-gray-700">
-                          {itemCount > 0 ? `${itemCount} item${itemCount === 1 ? '' : 's'} · ${totalQty} unit${totalQty === 1 ? '' : 's'}` : '—'}
-                        </td>
-                        <td className="px-5 py-3"><StatusBadge status={o.status} /></td>
-                        <td className="px-5 py-3 text-gray-600 text-xs">{formatDate(o.eta) || '—'}</td>
-                        <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
-                          {o.tracking_url ? (
-                            <a
-                              href={o.tracking_url.startsWith('http') ? o.tracking_url : `https://${o.tracking_url}`}
-                              target="_blank" rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm"
-                            >
-                              <ExternalLink size={12} />Track
-                            </a>
-                          ) : (
-                            <span className="text-gray-400 text-sm">{o.tracking_number || '—'}</span>
-                          )}
-                        </td>
-                        <td className="pr-4 text-gray-400"><ArrowRight size={14} /></td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            [['Under way', filteredOrders.filter((o) => !isDoneStatus(o.status))], ['Done', filteredOrders.filter((o) => isDoneStatus(o.status))]]
+              .filter(([, list]) => list.length)
+              .map(([label, list]) => (
+                <section key={label}>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500 mb-2">{label} · {list.length}</p>
+                  <ul className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                    {list.map((o) => {
+                      const addr = o.shipping_address_id ? addressesById[o.shipping_address_id] : null
+                      const ms = shipmentMovements[o.id] ?? []
+                      return (
+                        <ShipmentRow
+                          key={o.id}
+                          order={o}
+                          address={addr}
+                          movements={ms}
+                          inventoryById={invById}
+                          onOpen={() => setSelectedShipment({ order: o, address: addr, items: ms })}
+                        />
+                      )
+                    })}
+                  </ul>
+                </section>
+              ))
           )}
         </>
       )}
@@ -939,69 +1147,15 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
             extra={<ExportCsvButton filename={`${slug}-movements-${today}${periodTag}.csv`} columns={movementCsvColumns} rows={movementExportRows} />}
           />
           {filteredMovements.length === 0 ? (
-            <EmptyState icon={Activity} title={movements.length === 0 ? 'No movements' : 'Nothing matches your filters'} description={movements.length === 0 ? 'Stock movements will appear here.' : 'Adjust filters to see more.'} />
+            <EmptyState icon={Activity} title={movements.length === 0 ? 'No movements yet' : 'Nothing matches your filters'} description={movements.length === 0 ? 'Every piece that comes in or goes out shows up here.' : 'Change the filters to see more.'} />
           ) : (
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 border-b border-gray-100">
-                  <tr>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Date</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Item</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Type</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Destination / Order</th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">By</th>
-                    <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase">Qty</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredMovements.map((m) => {
-                    const order = m.warehouse_order_id ? orders.find((o) => o.id === m.warehouse_order_id) : null
-                    const addr = order?.shipping_address_id ? addressesById[order.shipping_address_id] : null
-                    return (
-                      <tr key={m.id} className="border-b border-gray-50 last:border-0">
-                        <td className="px-5 py-3 text-gray-500 text-xs">{formatDate(m.movement_date)}</td>
-                        <td className="px-5 py-3 text-gray-900">{invById[m.inventory_item_id]?.product_name || '—'}</td>
-                        <td className="px-5 py-3 text-gray-700 capitalize">
-                          {m.movement_type?.replace(/_/g, ' ')}
-                          {m.is_reserved && <span className="text-xs text-amber-600 ml-1">(reserved)</span>}
-                          {m.reservation_label && <span className="text-xs text-gray-400 ml-1">· {m.reservation_label}</span>}
-                        </td>
-                        <td className="px-5 py-3 text-xs text-gray-600">
-                          {order ? (
-                            <button
-                              onClick={() => setSelectedShipment({ order, address: addr, items: shipmentMovements[order.id] ?? [] })}
-                              className="text-left hover:text-blue-600"
-                            >
-                              <div>#{order.order_number}</div>
-                              {addr && <div className="text-gray-500">{addr.label || [addr.city, addr.country].filter(Boolean).join(', ')}</div>}
-                            </button>
-                          ) : (
-                            <span className="text-gray-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3 text-xs">
-                          {m.actor_display_name ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-gray-700 truncate max-w-[140px]">{m.actor_display_name}</span>
-                              {m.actor_role && (
-                                <span className={`inline-flex items-center text-[9px] uppercase font-medium px-1 py-0.5 rounded-full ring-1 ring-inset ${
-                                  m.actor_role === 'team' ? 'text-purple-700 bg-purple-50 ring-purple-200' :
-                                  m.actor_role === 'customer' ? 'text-blue-700 bg-blue-50 ring-blue-200' :
-                                  'text-gray-600 bg-gray-50 ring-gray-200'
-                                }`}>{m.actor_role}</span>
-                              )}
-                            </div>
-                          ) : <span className="text-gray-400">—</span>}
-                        </td>
-                        <td className={`px-5 py-3 text-right font-medium ${m.movement_type === 'inbound' ? 'text-green-700' : 'text-red-600'}`}>
-                          {m.movement_type === 'inbound' ? '+' : '-'}{m.quantity}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <MovementList
+              movements={filteredMovements}
+              orders={orders}
+              addressesById={addressesById}
+              inventoryById={invById}
+              onOpenOrder={(order, addr) => setSelectedShipment({ order, address: addr, items: shipmentMovements[order.id] ?? [] })}
+            />
           )}
         </>
       )}
@@ -1014,6 +1168,7 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
           requestByOrderId={requestByOrderId}
           onClose={() => setSelectedInv(null)}
           onRestock={canRestock ? (item) => { setSelectedInv(null); openRestock([item]) } : undefined}
+          onShip={(item) => { setSelectedInv(null); openShip([item]) }}
         />
       )}
       {selectedRequest && (
@@ -1036,7 +1191,8 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
         <RequestShipmentWizard
           company={company}
           contact={contact}
-          onClose={() => setWizardOpen(false)}
+          preselect={shipPreselect}
+          onClose={() => { setWizardOpen(false); setShipPreselect(null) }}
           onCreated={() => { setTab('requests'); setRefresh((r) => r + 1) }}
         />
       )}

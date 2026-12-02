@@ -7,14 +7,15 @@ import {
 } from 'lucide-react'
 import { PrimaryButton, SecondaryButton, formatDate } from './ui'
 import AddressEditor from './AddressEditor'
+import WizardShell from './WizardShell'
 import { isWarehouseOnly, loadAllowances, withAllowances } from '../lib/teamAccess'
 import { calcShipment, normalizeCountry, guessProductDims, VAT_RATE, loadShippingConfig, formatEtaDate, etaDateFromDays } from '../lib/shippingCalc'
 
 const STEPS = [
-  { id: 'items', label: 'Items' },
-  { id: 'addresses', label: 'Address' },
-  { id: 'shipping', label: 'Shipping & price' },
-  { id: 'review', label: 'Review' },
+  { id: 'items', label: 'Items', title: 'What do you want to send?', subtitle: 'Pick products from your stock and set how many pieces go out.' },
+  { id: 'addresses', label: 'Address', title: 'Where does it go?', subtitle: 'Choose one or more addresses. Each address needs a recipient the courier can reach.' },
+  { id: 'shipping', label: 'Shipping & price', title: 'When should it arrive?', subtitle: 'Choose the delivery date and the shipping option. You see the price before you send the request.' },
+  { id: 'review', label: 'Review', title: 'Check and send', subtitle: 'We reserve the stock as soon as you send the request.' },
 ]
 
 const formatEur = (cents) => new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format((cents || 0) / 100)
@@ -344,11 +345,16 @@ function ReturnPickupPopup({ company, initialId, onConfirm, onClose }) {
 }
 
 // --- MAIN WIZARD ---
-export default function RequestShipmentWizard({ company, contact, onClose, onCreated }) {
+export default function RequestShipmentWizard({ company, contact, onClose, onCreated, preselect = null }) {
   const [step, setStep] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
-  const [items, setItems] = useState([]) // [{ inventory_id, qty, max, product_name, product_photo_url, sku }]
+  // `preselect`: inventory rows picked on the Warehouse page (a product's Ship button). They
+  // start in the cart with 1 piece each; the customer sets the quantities here.
+  const [items, setItems] = useState(() => (preselect || []).filter((i) => (i.available_qty ?? 0) > 0).map((i) => ({
+    inventory_id: i.id, qty: 1, max: i.available_qty, product_name: i.product_name, product_photo_url: i.product_photo_url,
+    sku: i.sku, variant: i.variant, unit_weight_grams: i.unit_weight_grams, unit_volume_ml: i.unit_volume_ml,
+  }))) // [{ inventory_id, qty, max, product_name, product_photo_url, sku }]
   const [addressIds, setAddressIds] = useState([])
   const [addresses, setAddresses] = useState([])
   const [shipAsap, setShipAsap] = useState(true)
@@ -632,105 +638,85 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
     onClose()
   }
 
+  // Why "Next" is not available yet, in words (WizardShell shows it next to the button).
+  const blockedReason = (() => {
+    if (step === 0 && !items.length) return 'Add at least one product.'
+    if (step === 1) {
+      if (!addressIds.length) return 'Choose an address.'
+      if (addresses.length === addressIds.length && !addresses.every((a) => a.contact_name?.trim() && a.contact_phone?.trim() && a.contact_email?.trim())) return 'Add a recipient name, phone and email to the address.'
+      if (returnChoice === 'some' && !returnItemsNote.trim()) return 'Tell us which items come back.'
+      if (returnEnabled && !returnDate) return 'Choose the pick-up date for the return.'
+    }
+    if (step === 2) {
+      if (!shipAsap && !shipDate) return 'Choose a delivery date.'
+      if (dateTooEarly) return 'That date is too soon. Choose a later date.'
+      if (returnBeforeDelivery) return 'The return pick-up is before the delivery.'
+      if (!allAddressesPriced) return 'Choose a shipping option.'
+    }
+    return null
+  })()
+  const units = items.reduce((s, i) => s + i.qty, 0)
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-stretch sm:items-center justify-center sm:p-4" onClick={onClose}>
+    <WizardShell
+      eyebrow="Request a shipment"
+      icon={Truck}
+      steps={STEPS}
+      step={step}
+      onStep={setStep}
+      onClose={onClose}
+      onBack={step === 0 ? onClose : () => setStep(step - 1)}
+      onNext={step < STEPS.length - 1 ? () => setStep(step + 1) : submit}
+      nextLabel={step < STEPS.length - 1 ? 'Next' : submitting ? 'Sending…' : 'Send request'}
+      canNext={step < STEPS.length - 1 ? canAdvance() : !submitting}
+      blockedReason={blockedReason}
+      busy={submitting}
+      footerLeft={items.length ? <span className="text-sm text-gray-500">{items.length} product{items.length === 1 ? '' : 's'} · {units.toLocaleString('en-GB')} pcs{addressIds.length > 1 ? ` × ${addressIds.length} addresses` : ''}</span> : null}
+    >
       {/*
-        translate="no" / notranslate: this wizard re-renders heavily (step swaps,
-        the option list and grand-total toggling as you pick a carrier). Google
-        Translate — which customers use to read the English portal in their own
-        language — reparents text nodes into <font> wrappers, and React then
-        crashes with "NotFoundError: Failed to execute 'removeChild' on 'Node'"
-        because the node it wants to remove now lives inside a Translate wrapper.
-        Opting this interactive subtree out of translation keeps React's DOM
-        stable. See the STELZ report (Aug 2026).
+        translate="no" (in WizardShell): this wizard re-renders heavily. Google Translate reparents
+        text nodes and React then crashes on removeChild (STELZ report, Aug 2026).
       */}
-      <div translate="no" className="notranslate w-full max-w-3xl bg-white sm:rounded-xl shadow-xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Truck size={18} className="text-blue-600" />
-            <h2 className="text-lg font-semibold text-gray-900">Request a shipment</h2>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
-        </div>
-
-        <div className="px-6 pt-4">
-          <div className="flex items-center gap-2">
-            {STEPS.map((s, i) => (
-              <div key={s.id} className="flex items-center gap-2 flex-1">
-                <div className={`flex items-center gap-2 ${i === step ? 'text-blue-600' : i < step ? 'text-gray-900' : 'text-gray-400'}`}>
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold ${
-                    i < step ? 'bg-blue-600 text-white' : i === step ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400'
-                  }`}>
-                    {i < step ? <Check size={12} /> : i + 1}
-                  </div>
-                  <span className="text-xs font-medium">{s.label}</span>
-                </div>
-                {i < STEPS.length - 1 && <div className={`flex-1 h-px ${i < step ? 'bg-blue-600' : 'bg-gray-200'}`} />}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div>
           {step === 0 && (
             <div className="space-y-4">
               <ItemPicker company={company} contact={contact} onAdd={addItem} selectedByInventoryId={selectedByInventoryId} />
               <div>
-                <div className="text-xs font-semibold text-gray-700 mb-2">
-                  In your cart {items.length > 0 && `· ${items.length}`}
-                </div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500 mb-2">
+                  In this shipment{items.length > 0 && ` · ${items.length}`}
+                </p>
                 {items.length === 0 ? (
-                  <div className="text-sm text-gray-400 py-4 text-center border border-dashed border-gray-200 rounded-lg">
-                    Pick items from your stock above.
+                  <div className="text-sm text-gray-500 py-6 text-center border border-dashed border-gray-300 rounded-2xl bg-white">
+                    Click + next to a product above to add it.
                   </div>
                 ) : (
-                  <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
-                    <table className="w-full text-sm">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600">Item</th>
-                          <th className="px-3 py-2 text-right text-xs font-semibold text-gray-600 w-24">Qty</th>
-                          <th className="px-3 py-2 text-right text-xs font-semibold text-gray-600 w-20">Max</th>
-                          <th className="w-8"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {items.map((it, idx) => (
-                          <tr key={it.inventory_id} className="border-t border-gray-100">
-                            <td className="px-3 py-2">
-                              <div className="flex items-center gap-2">
-                                {it.product_photo_url ? (
-                                  <img src={it.product_photo_url} alt="" className="w-8 h-8 rounded object-cover" onError={(e) => { e.target.style.display = 'none' }} />
-                                ) : (
-                                  <div className="w-8 h-8 rounded bg-gray-100 flex items-center justify-center"><Package size={14} className="text-gray-400" /></div>
-                                )}
-                                <div className="min-w-0">
-                                  <div className="text-sm font-medium text-gray-900 truncate">{it.product_name}</div>
-                                  <div className="text-xs text-gray-500">{it.variant || it.sku || '—'}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-3 py-2">
-                              <input
-                                type="number"
-                                min="1"
-                                max={it.max}
-                                value={it.qty}
-                                onChange={(e) => updateItemQty(idx, Number(e.target.value) || 1)}
-                                className="w-20 px-2 py-1 border border-gray-200 rounded text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              />
-                            </td>
-                            <td className="px-3 py-2 text-right text-xs text-gray-500">{it.max}</td>
-                            <td className="px-2 py-2">
-                              <button onClick={() => removeItem(idx)} className="text-gray-400 hover:text-red-600">
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                    {items.map((it, idx) => (
+                      <li key={it.inventory_id} className="flex items-center gap-3 px-3 sm:px-4 py-3">
+                        <span className="w-11 h-11 rounded-lg bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
+                          {it.product_photo_url ? <img src={it.product_photo_url} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none' }} /> : <Package size={16} className="text-gray-300" />}
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-semibold text-gray-900 truncate">{it.product_name}</span>
+                          <span className="block text-xs text-gray-500">{[it.variant, `${it.max.toLocaleString('en-GB')} available`].filter(Boolean).join(' · ')}</span>
+                        </span>
+                        <span className="inline-flex items-center rounded-full border border-gray-200 bg-white shrink-0">
+                          <button type="button" onClick={() => updateItemQty(idx, it.qty - 1)} disabled={it.qty <= 1} className="w-9 h-9 rounded-full text-gray-600 hover:bg-gray-50 disabled:text-gray-300" aria-label="One less">−</button>
+                          <input
+                            type="number" min="1" max={it.max} value={it.qty}
+                            onChange={(e) => updateItemQty(idx, Number(e.target.value) || 1)}
+                            className="w-14 h-9 text-center text-sm font-semibold tabular-nums bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                            aria-label={`Pieces of ${it.product_name}`}
+                          />
+                          <button type="button" onClick={() => updateItemQty(idx, it.qty + 1)} disabled={it.qty >= it.max} className="w-9 h-9 rounded-full text-gray-600 hover:bg-gray-50 disabled:text-gray-300" aria-label="One more">+</button>
+                        </span>
+                        <button type="button" onClick={() => updateItemQty(idx, it.max)} className="hidden sm:inline text-xs text-blue-600 hover:underline shrink-0">All</button>
+                        <button onClick={() => removeItem(idx)} className="w-8 h-8 rounded-full text-gray-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0" aria-label={`Remove ${it.product_name}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>
@@ -1128,21 +1114,6 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between">
-          <SecondaryButton onClick={step === 0 ? onClose : () => setStep(step - 1)} disabled={submitting}>
-            <ChevronLeft size={14} />{step === 0 ? 'Cancel' : 'Back'}
-          </SecondaryButton>
-          {step < STEPS.length - 1 ? (
-            <PrimaryButton onClick={() => setStep(step + 1)} disabled={!canAdvance()}>
-              Next<ChevronRight size={14} />
-            </PrimaryButton>
-          ) : (
-            <PrimaryButton onClick={submit} disabled={submitting}>
-              {submitting ? 'Submitting…' : 'Submit request'}
-            </PrimaryButton>
-          )}
-        </div>
-
         {returnPopupOpen && (
           <ReturnPickupPopup
             company={company}
@@ -1151,7 +1122,6 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
             onClose={() => setReturnPopupOpen(false)}
           />
         )}
-      </div>
-    </div>
+    </WizardShell>
   )
 }
