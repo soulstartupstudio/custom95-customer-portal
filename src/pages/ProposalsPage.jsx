@@ -4,6 +4,7 @@ import {
   FileText, Plus, Calendar, X, Package, Receipt, Palette, ArrowRight, Truck, MapPin,
   LayoutGrid, List as ListIcon, Clock, Users as UsersIcon, Trash2, FolderKanban,
   User, Mail, Phone, Image as ImageIcon, ChevronDown, ChevronUp,
+  CheckCircle2, Eye, PenLine, MessageSquare, Download, Warehouse,
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState, Spinner, PrimaryButton, Table, formatCents, formatDate, Badge, SecondaryButton, SectionBlock, deriveQuoteBreakdown } from '../components/ui'
 import AddRequestedItem from '../components/AddRequestedItem'
@@ -216,6 +217,161 @@ function Kanban({ proposals, projectsByProposalId, designsByProposalId, quotesBy
   )
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Proposal detail (Dex, 2 Dec 2026 makeover — same language as the project detail):
+//   1. Hero: name, the one-line "where we are" + what's next, the one action we need from
+//      the customer (approve the quote / review designs / finish a brief) and key facts.
+//   2. Journey: the five proposal stages with the current one lit.
+//   3. Your merch: one card per product with its mock-up (or reference photo), price, colour,
+//      sizes and the design status with its action.
+//   4. Quote, then delivery + your team side by side, then files.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const STAGE_HEADLINE = {
+  inquiry_received: { now: "We've got your request", next: 'Next: your account manager prepares your quote.' },
+  discovery: { now: "We're preparing your quote", next: "You'll get an email as soon as it's ready." },
+  discovery_sent: { now: 'Your quote is ready', next: 'Review and approve it, and our designers get started.' },
+  quote_approved: { now: 'Our designers are on it', next: 'Next: you review the mock-ups.' },
+  quote_approved_brief: { now: 'We need your design brief', next: 'Finish the brief so our designers can start.' },
+  pending_designs: { now: 'Your designs are ready for review', next: 'Approve them, or ask for changes.' },
+  project: { now: 'Approved and on its way to production', next: 'Follow it in the Projects tab.' },
+  on_hold: { now: 'This proposal is on hold', next: 'Questions? Message your account manager.' },
+  closed: { now: 'This proposal is closed', next: 'Want to pick it up again? Message your account manager.' },
+}
+
+const SHIPMENT_LABEL = {
+  one_address: 'One delivery address',
+  multiple: 'Multiple addresses',
+  warehouse: 'Stored at the Custom95 warehouse',
+}
+
+const DESIGN_STATE = {
+  approved: { label: 'Approved design', tone: 'bg-white text-green-700 ring-1 ring-green-200', icon: CheckCircle2 },
+  submitted: { label: 'Ready for your review', tone: 'bg-amber-400 text-gray-900', icon: Eye },
+  awaiting_brief: { label: 'Brief needed', tone: 'bg-amber-400 text-gray-900', icon: PenLine },
+  in_progress: { label: 'Being designed', tone: 'bg-white text-blue-700 ring-1 ring-blue-200', icon: Palette },
+  revision_requested: { label: 'Changes in progress', tone: 'bg-white text-blue-700 ring-1 ring-blue-200', icon: Palette },
+}
+
+const P_SIZE_ORDER = ['XXXS', '3XS', 'XXS', '2XS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL']
+function proposalSizeList(b) {
+  if (!b || typeof b !== 'object') return []
+  const rank = (k) => { const i = P_SIZE_ORDER.indexOf(String(k).toUpperCase()); return i < 0 ? 100 : i }
+  return Object.entries(b).filter(([, v]) => Number(v) > 0).sort((a, c) => rank(a[0]) - rank(c[0]))
+}
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
+const initialsOf = (...parts) => parts.filter(Boolean).map((n) => n[0]).join('').toUpperCase()
+
+function ProposalItemCard({ item, design, line, assets = [], fallbackPhoto, quoteAccepted, onOpenDesign, onChanged }) {
+  const isCustomer = item.source === 'customer'
+  const picture = design?.display_image || item.reference_url || item.catalogue_items?.main_photo_url || fallbackPhoto || null
+  const state = design ? DESIGN_STATE[design.status] : null
+  const sizes = proposalSizeList(item.size_breakdown)
+  const qty = line?.quantity ?? item.quantity
+  const unit = line?.unit_sales_price_cents
+  const choices = Array.isArray(item.customization_choices) && item.customization_choices.length
+    ? item.customization_choices.map((c) => c.name)
+    : item.customization_name ? [item.customization_name] : []
+  const needsYou = design && ['submitted', 'awaiting_brief'].includes(design.status)
+  return (
+    <div className={`bg-white rounded-2xl border overflow-hidden flex flex-col ${needsYou ? 'border-amber-300 ring-2 ring-amber-100' : 'border-gray-200'}`}>
+      <button type="button" onClick={() => design && onOpenDesign?.(design)} disabled={!design}
+        className="relative block w-full aspect-[4/3] bg-gray-50 group disabled:cursor-default">
+        {picture ? (
+          <img src={picture} alt={item.description} className="absolute inset-0 w-full h-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={(e) => { e.currentTarget.style.display = 'none' }} />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 gap-1.5">
+            <Package size={26} />
+            <span className="text-xs">{quoteAccepted ? 'Mock-up follows' : 'Mock-up follows after your quote'}</span>
+          </div>
+        )}
+        {state && (
+          <span className={`absolute top-3 left-3 inline-flex items-center gap-1 text-[11px] font-semibold rounded-full px-2.5 py-1 ${state.tone}`}>
+            <state.icon size={12} />{state.label}
+          </span>
+        )}
+        {design && <span className="absolute bottom-3 right-3 text-[11px] font-medium text-blue-700 bg-white/90 rounded-full px-2.5 py-1 opacity-0 group-hover:opacity-100 transition-opacity">View design →</span>}
+      </button>
+
+      <div className="p-4 flex-1 flex flex-col gap-3">
+        <div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-[15px] font-semibold text-gray-900 leading-snug">{item.description}</div>
+            {isCustomer && <DeleteItemButton item={item} onDeleted={onChanged} />}
+          </div>
+          <div className="mt-1 flex items-center gap-x-2 gap-y-1 flex-wrap text-xs text-gray-500">
+            {isCustomer && !line ? <QuantityEditor item={item} onChanged={onChanged} /> : <span className="font-semibold text-gray-900">{qty ?? '—'} pcs</span>}
+            {item.colour_choice && <><span>·</span><span>{cap(item.colour_choice)}</span></>}
+            {unit > 0 && <><span>·</span><span>{formatCents(unit)} each</span></>}
+            {unit > 0 && qty > 0 && <><span>·</span><span>{formatCents(unit * qty)} total</span></>}
+          </div>
+          {(choices.length > 0 || item.pantone_code) && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {choices.map((c) => <span key={c} className="text-[11px] rounded-md bg-gray-50 ring-1 ring-gray-200 px-1.5 py-0.5 text-gray-700">{c}</span>)}
+              {item.pantone_code && <span className="text-[11px] rounded-md bg-indigo-50 ring-1 ring-indigo-200 px-1.5 py-0.5 text-indigo-700">PMS {item.pantone_code}</span>}
+            </div>
+          )}
+          {sizes.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {sizes.map(([s, n]) => (
+                <span key={s} className="text-[11px] rounded-md bg-gray-50 ring-1 ring-gray-200 px-1.5 py-0.5"><span className="font-semibold text-gray-900">{s}</span> <span className="text-gray-500">{n}</span></span>
+              ))}
+            </div>
+          )}
+          {item.notes && <div className="mt-2 text-xs text-gray-600 whitespace-pre-wrap line-clamp-3">{item.notes}</div>}
+        </div>
+
+        <div className="mt-auto pt-3 border-t border-gray-100 flex items-center justify-between gap-2 text-xs">
+          {!design ? (
+            <span className="inline-flex items-center gap-1.5 text-gray-500"><Palette size={13} className="text-gray-400" />{quoteAccepted ? 'Design starts soon' : 'Design starts after quote approval'}</span>
+          ) : design.status === 'submitted' ? (
+            <button onClick={() => onOpenDesign?.(design)} className="inline-flex items-center gap-1.5 font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-full px-3 py-1.5">
+              <Eye size={13} />Review design<ArrowRight size={12} />
+            </button>
+          ) : design.status === 'awaiting_brief' ? (
+            <button onClick={() => onOpenDesign?.(design)} className="inline-flex items-center gap-1.5 font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-full px-3 py-1.5">
+              <PenLine size={13} />Finish brief<ArrowRight size={12} />
+            </button>
+          ) : design.status === 'approved' ? (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-green-700"><CheckCircle2 size={13} />Design approved{design.client_approved_at ? ` · ${formatDate(design.client_approved_at)}` : ''}</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-gray-600"><Palette size={13} className="text-blue-600" />Our designers are working on it</span>
+          )}
+          {isCustomer && item.status && item.status !== 'pending' && <StatusBadge status={item.status} />}
+        </div>
+
+        {assets.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold mr-0.5">Logos</span>
+            {assets.map((a) => (
+              <a key={a.id} href={a.signed_url || '#'} target="_blank" rel="noreferrer" title={`${a.file_type} v${a.version}`}
+                className="w-9 h-9 rounded-md ring-1 ring-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center hover:ring-blue-300">
+                {a.signed_url ? <img src={a.signed_url} alt="" className="w-full h-full object-contain p-0.5" onError={(e) => { e.currentTarget.style.display = 'none' }} /> : <ImageIcon size={13} className="text-gray-400" />}
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PersonRow({ name, sub, image, initials, actions }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 text-sm font-semibold overflow-hidden flex-shrink-0">
+        {image ? <img src={image} alt="" className="w-full h-full object-cover" /> : initials || '?'}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-semibold text-gray-900 truncate">{name}</div>
+        {sub && <div className="text-xs text-gray-500 truncate">{sub}</div>}
+      </div>
+      {actions}
+    </div>
+  )
+}
+
 function ProposalDetail({ proposal, company, contact, onClose }) {
   const [items, setItems] = useState([])
   const [teamOnlyItems, setTeamOnlyItems] = useState([])
@@ -230,6 +386,7 @@ function ProposalDetail({ proposal, company, contact, onClose }) {
   const [refresh, setRefresh] = useState(0)
   const [nestedDesign, setNestedDesign] = useState(null)
   const [nestedQuote, setNestedQuote] = useState(null)
+  const [myCataloguePhotos, setMyCataloguePhotos] = useState({}) // lower-case product name -> photo (My catalogue)
 
   useEffect(() => {
     (async () => {
@@ -244,6 +401,21 @@ function ProposalDetail({ proposal, company, contact, onClose }) {
       setItems(iRes.data ?? [])
       setQuotes(qRes.data ?? [])
       setTeam(tRes.data ?? [])
+
+      // A product without a design or catalogue photo yet borrows the photo of the same product
+      // in the customer's own catalogue (matched on name), so the cards aren't empty boxes.
+      if (company?.id) {
+        supabase.from('company_catalogue').select('custom_name, custom_photo_url, catalogue_items(name, main_photo_url)').eq('company_id', company.id)
+          .then(({ data }) => {
+            const map = {}
+            for (const r of data ?? []) {
+              const photo = r.custom_photo_url || r.catalogue_items?.main_photo_url
+              const name = (r.custom_name || r.catalogue_items?.name || '').trim().toLowerCase()
+              if (photo && name && !map[name]) map[name] = photo
+            }
+            setMyCataloguePhotos(map)
+          })
+      }
 
       // Designs + mockup URLs
       const mockupUrls = await fetchDesignMockupUrls((dRes.data ?? []).map((d) => d.id))
@@ -398,424 +570,307 @@ function ProposalDetail({ proposal, company, contact, onClose }) {
     return { days: leadDays, date: rollingEtaDate(leadDays) }
   }, [items, proposal.lead_days])
 
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !nestedDesign && !nestedQuote) onClose?.() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose, nestedDesign, nestedQuote])
+
+  const mergedItems = [...items.map((i) => ({ ...i, source: 'customer' })), ...teamOnlyItems]
+  const latestQuote = quotes.find((q) => q.status !== 'declined') || null
+  const quoteAccepted = quotes.some((q) => q.status === 'accepted') || proposal.status === 'quote_approved'
+  const quoteToApprove = quotes.find((q) => q.status === 'sent') || null
+  const designsToReview = designs.filter((d) => d.status === 'submitted')
+  const briefsNeeded = designs.filter((d) => d.status === 'awaiting_brief')
+  const lineByKey = useMemo(() => {
+    const map = {}
+    for (const li of (latestQuote ? quoteLineItems[latestQuote.id] : null) ?? []) {
+      if (li.proposal_requested_item_id) map[li.proposal_requested_item_id] = li
+      map[`team-${li.id}`] = li
+    }
+    return map
+  }, [latestQuote, quoteLineItems])
+  const pieces = mergedItems.reduce((a, i) => a + (Number(lineByKey[i.id]?.quantity ?? i.quantity) || 0), 0)
+
+  const isOnHold = proposal.status === 'on_hold'
+  const isClosed = ['denied', 'not_proceeding', 'completed'].includes(proposal.status)
+  const stageIdx = JOURNEY.findIndex((s) => s.id === effectiveStageId)
+  const headline = isOnHold ? STAGE_HEADLINE.on_hold
+    : isClosed ? STAGE_HEADLINE.closed
+    : effectiveStageId === 'discovery' && quoteToApprove ? STAGE_HEADLINE.discovery_sent
+    : effectiveStageId === 'quote_approved' && briefsNeeded.length ? STAGE_HEADLINE.quote_approved_brief
+    : STAGE_HEADLINE[effectiveStageId] || { now: stage.label, next: stage.hint }
+  const cta = isClosed ? null
+    : quoteToApprove ? { label: 'Review and approve your quote', icon: Receipt, run: () => setNestedQuote(quoteToApprove) }
+    : designsToReview.length ? { label: designsToReview.length === 1 ? 'Review your design' : `Review ${designsToReview.length} designs`, icon: Eye, run: () => setNestedDesign(designsToReview[0]) }
+    : briefsNeeded.length ? { label: 'Finish your design brief', icon: PenLine, run: () => setNestedDesign(briefsNeeded[0]) }
+    : null
+  const quoteValue = latestQuote?.subtotal_cents > 0 ? formatCents(latestQuote.subtotal_cents)
+    : proposal.value_cents > 0 ? `± ${formatCents(proposal.value_cents)}` : 'Follows soon'
+  const muted = isOnHold || isClosed
+
   return (
-    <div className="fixed inset-0 z-40 bg-black/30 flex justify-end" onClick={onClose}>
-      <div className="w-full max-w-3xl bg-white h-full overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between sticky top-0 bg-white z-10">
-          <div>
-            <div className="text-xs text-gray-500">Proposal #{proposal.proposal_number}</div>
-            <h2 className="text-lg font-semibold text-gray-900">{proposal.name || `Proposal ${proposal.proposal_number}`}</h2>
+    <div className="fixed inset-0 z-40 bg-black/40 flex justify-end" onClick={onClose}>
+      <div className="w-full max-w-4xl bg-gray-50 h-full overflow-y-auto shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={proposal.name || `Proposal ${proposal.proposal_number}`}>
+        {/* ── Hero ── */}
+        <div className={`relative overflow-hidden text-white px-6 sm:px-8 pt-6 pb-7 ${muted ? 'bg-gray-500' : 'bg-blue-600'}`}>
+          <div className="relative flex items-start justify-between gap-4">
+            <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/80">
+              Proposal #{proposal.proposal_number}{proposal.occasion ? ` · ${proposal.occasion}` : ''}
+            </div>
+            <button onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"><X size={17} /></button>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+          <h2 className="relative display text-[34px] sm:text-[44px] mt-3 break-words">{proposal.name || `Proposal ${proposal.proposal_number}`}</h2>
+          <p className="relative mt-3 text-lg sm:text-xl font-semibold">{headline.now}</p>
+          {headline.next && <p className="relative text-sm text-white/80 mt-0.5">{headline.next}</p>}
+          {cta && (
+            <button onClick={cta.run} className="relative mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white text-blue-700 text-sm font-semibold hover:bg-blue-50 shadow-sm">
+              <cta.icon size={15} />{cta.label}<ArrowRight size={14} />
+            </button>
+          )}
+
+          <div className="relative mt-6 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[
+              ['Your deadline', formatDate(proposal.deadline_at) || 'Not set yet'],
+              ['Your merch', mergedItems.length ? `${mergedItems.length} product${mergedItems.length === 1 ? '' : 's'}${pieces ? ` · ${pieces.toLocaleString('nl-NL')} pcs` : ''}` : 'To be added'],
+              ['Quote', quoteValue],
+              ['Estimated delivery', orderEta ? formatEtaDate(orderEta.date) : 'After approval'],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl ring-1 ring-white/20 px-3 py-2.5" style={{ background: 'rgba(255,255,255,0.12)' }}>
+                <div className="text-[10px] uppercase tracking-[0.14em] text-white/70 font-bold">{label}</div>
+                <div className="text-sm sm:text-base font-semibold mt-0.5">{value}</div>
+              </div>
+            ))}
+          </div>
+          {latestQuote?.subtotal_cents > 0 && <div className="relative text-[11px] text-white/60 mt-1.5">Quote amount excl. VAT.</div>}
         </div>
-        <div className="p-6 space-y-6">
-          {/* Journey progress bar */}
-          <div className={`rounded-xl border p-3 ${stage.tone}`}>
-            <div className="flex items-center gap-2 mb-2">
-              <div className={`w-2 h-2 rounded-full ${stage.dot}`} />
-              <span className="text-xs font-semibold text-gray-900">Stage: {stage.label}</span>
-            </div>
-            <p className="text-[11px] text-gray-700">{stage.hint}</p>
-            <div className="grid grid-cols-5 gap-1 mt-3">
-              {JOURNEY.map((s, i) => {
-                const active = JOURNEY.findIndex((x) => x.id === effectiveStageId) >= i
-                return (
-                  <div key={s.id} className={`h-1 rounded-full ${active ? s.dot : 'bg-gray-200'}`} />
-                )
-              })}
-            </div>
-          </div>
 
-          {/* People callout: submitted by + AM */}
-          {(leadContact || am) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {leadContact && (
-                <div className="border border-gray-200 rounded-lg p-3 bg-white">
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400 mb-1.5 flex items-center gap-1"><User size={10} />Submitted by</div>
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 text-xs font-semibold overflow-hidden">
-                      {leadContact.profile_image_url
-                        ? <img src={leadContact.profile_image_url} alt="" className="w-full h-full object-cover" />
-                        : [leadContact.first_name, leadContact.last_name].filter(Boolean).map((n) => n[0]).join('').toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-gray-900 truncate">{leadContact.first_name} {leadContact.last_name}</div>
-                      {leadContact.email && <div className="text-xs text-gray-500 truncate">{leadContact.email}</div>}
-                    </div>
-                  </div>
-                </div>
-              )}
-              {am && (
-                <div className="border border-blue-200 rounded-lg p-3 bg-blue-50/40">
-                  <div className="text-[10px] uppercase tracking-wide text-blue-700 mb-1.5 flex items-center gap-1"><User size={10} />Your account manager</div>
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-blue-200 flex items-center justify-center text-blue-800 text-xs font-semibold overflow-hidden">
-                      {am.avatar_url
-                        ? <img src={am.avatar_url} alt="" className="w-full h-full object-cover" />
-                        : am.full_name?.[0]?.toUpperCase()}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium text-gray-900 truncate">{am.full_name}</div>
-                      <div className="flex items-center gap-2 mt-0.5 text-xs">
-                        {am.email && <a href={`mailto:${am.email}`} className="text-blue-700 hover:text-blue-800 inline-flex items-center gap-0.5"><Mail size={10} /></a>}
-                        {am.phone && <a href={`tel:${am.phone}`} className="text-blue-700 hover:text-blue-800 inline-flex items-center gap-0.5"><Phone size={10} /></a>}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Only the customer-visible note is shown. The proposal brief field
-              ("Project info (internal)" in the team app, incl. the denied / on hold
-              reason) is internal and never rendered here. */}
-          {proposal.notes_for_client && (
-            <div className="rounded-lg p-3 border bg-blue-50 border-blue-100">
-              <div className="text-xs font-semibold mb-1 text-blue-900">Note from your account manager</div>
-              <div className="text-sm text-blue-900 whitespace-pre-wrap">{proposal.notes_for_client}</div>
-            </div>
-          )}
-
-          {/* ----- ITEMS BLOCK (customer + team merged) ----- */}
-          {(() => {
-            const mergedItems = [
-              ...items.map((i) => ({ ...i, source: 'customer' })),
-              ...teamOnlyItems,
-            ]
-            return (
-            <SectionBlock
-              icon={Package}
-              title={`Items${mergedItems.length ? ` · ${mergedItems.length}` : ''}`}
-              tone="purple"
-            >
-            <div className="space-y-3">
-              {mergedItems.length > 0 && mergedItems.map((i) => {
-                const linkedDesign = designsByItemId[i.id]
-                const isCustomer = i.source === 'customer'
-                return (
-                  <div key={i.id} className="border border-gray-200 rounded-lg overflow-hidden bg-white">
-                    <div className="p-3 flex items-start gap-3">
-                      <div className="w-12 h-12 rounded-md bg-gray-50 flex items-center justify-center overflow-hidden flex-shrink-0">
-                        {i.reference_url || i.catalogue_items?.main_photo_url ? (
-                          <img src={i.reference_url || i.catalogue_items.main_photo_url} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none' }} />
-                        ) : (
-                          <Package size={18} className="text-gray-300" />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-gray-900 truncate">{i.description}</div>
-                        <div className="text-xs text-gray-500 flex items-center gap-2 mt-0.5 flex-wrap">
-                          {isCustomer ? (
-                            <QuantityEditor item={i} onChanged={() => setRefresh((r) => r + 1)} />
-                          ) : (
-                            <span>Qty {i.quantity}</span>
-                          )}
-                          <span>·</span>
-                          <span>{i.catalogue_item_id ? 'catalogue' : 'custom'}</span>
-                          {i.colour_choice && <><span>·</span><span>{i.colour_choice}</span></>}
-                          {Array.isArray(i.customization_choices) && i.customization_choices.length > 0 ? (
-                            i.customization_choices.map((c, ci) => (
-                              <span key={ci} className="inline-flex items-center"><span>·</span><span className="ml-1 text-gray-700">{c.name}{c.surcharge_cents > 0 && <span className="text-amber-700"> (+{formatCents(c.surcharge_cents)})</span>}</span></span>
-                            ))
-                          ) : i.customization_name && (
-                            <><span>·</span><span className="text-gray-700">{i.customization_name}{i.customization_surcharge_cents > 0 && <span className="text-amber-700"> (+{formatCents(i.customization_surcharge_cents)})</span>}</span></>
-                          )}
-                          {i.pantone_code && <><span>·</span><span className="text-indigo-700">PMS {i.pantone_code}</span></>}
-                          {!isCustomer && <Badge tone="gray">Added by team</Badge>}
-                        </div>
-                        {i.size_breakdown && Object.keys(i.size_breakdown).length > 0 && (
-                          <div className="text-xs text-gray-600 mt-1 flex flex-wrap gap-1">
-                            {Object.entries(i.size_breakdown).map(([s, n]) => (
-                              <span key={s} className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-[10px]"><strong>{s}</strong> · {n}</span>
-                            ))}
-                          </div>
-                        )}
-                        {i.notes && <div className="text-xs text-gray-600 mt-1 whitespace-pre-wrap line-clamp-2">{i.notes}</div>}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {isCustomer && <StatusBadge status={i.status} />}
-                        {isCustomer && <DeleteItemButton item={i} onDeleted={() => setRefresh((r) => r + 1)} />}
-                      </div>
-                    </div>
-                    {linkedDesign && (
-                      <div className="border-t border-gray-100">
-                        <button
-                          onClick={() => setNestedDesign(linkedDesign)}
-                          className="w-full flex items-center gap-3 px-3 py-2 bg-gray-50 hover:bg-blue-50 text-left transition-colors"
-                        >
-                          {linkedDesign.display_image ? (
-                            <img src={linkedDesign.display_image} alt="" className="w-8 h-8 rounded object-cover flex-shrink-0" onError={(e) => { e.target.style.display = 'none' }} />
-                          ) : (
-                            <Palette size={14} className="text-gray-400 flex-shrink-0" />
-                          )}
-                          <div className="flex-1 min-w-0 flex items-center gap-2">
-                            <span className="text-xs font-medium text-gray-700">Design:</span>
-                            <StatusBadge status={linkedDesign.status} />
-                            {linkedDesign.revision_count > 0 && <span className="text-[10px] text-gray-500">Rev {linkedDesign.revision_count}</span>}
-                          </div>
-                          <span className="text-xs text-blue-600 font-medium inline-flex items-center gap-1">
-                            {linkedDesign.status === 'awaiting_brief' && 'Finish brief'}
-                            {linkedDesign.status === 'submitted' && 'Approve / feedback'}
-                            {(linkedDesign.status === 'in_progress' || linkedDesign.status === 'revision_requested' || linkedDesign.status === 'approved') && 'View'}
-                            <ArrowRight size={12} />
-                          </span>
-                        </button>
-
-                        {/* Team-uploaded logos & assets for this design */}
-                        {(designTeamAssets[linkedDesign.id] ?? []).length > 0 && (
-                          <div className="px-3 pb-3 bg-gray-50/60">
-                            <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1.5 flex items-center gap-1">
-                              <ImageIcon size={10} />Logos &amp; assets ({designTeamAssets[linkedDesign.id].length})
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {designTeamAssets[linkedDesign.id].map((a) => (
-                                <a
-                                  key={a.id}
-                                  href={a.signed_url || '#'}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="w-10 h-10 rounded border border-gray-200 overflow-hidden bg-white flex items-center justify-center hover:border-blue-300 transition-colors"
-                                  title={`${a.file_type} v${a.version}`}
-                                >
-                                  {a.signed_url ? (
-                                    <img src={a.signed_url} alt="" className="w-full h-full object-contain" onError={(e) => { e.target.style.display = 'none' }} />
-                                  ) : (
-                                    <ImageIcon size={12} className="text-gray-300" />
-                                  )}
-                                </a>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-              <AddRequestedItem
-                proposalId={proposal.id}
-                company={company}
-                contact={contact}
-                onAdded={() => setRefresh((r) => r + 1)}
-              />
-            </div>
-            </SectionBlock>
-            )
-          })()}
-
-          {/* ----- FINANCIAL / QUOTES BLOCK ----- */}
-          <SectionBlock
-            icon={Receipt}
-            title={`Quotes${quotes.length ? ` · ${quotes.length}` : ''}`}
-            tone="green"
-          >
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400">Value</div>
-                  <div className="text-gray-900 font-medium">{formatCents(proposal.value_cents)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400">Quantity est.</div>
-                  <div className="text-gray-900">{proposal.quantity_est ?? '—'}</div>
-                </div>
-              </div>
-              {quotes.length === 0 ? (
-                <div className="text-xs text-gray-500 bg-white rounded-lg p-3 border border-gray-100">
-                  No quote yet. We'll prepare one once we have all your inputs.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {quotes.map((q) => {
-                    const lineItems = quoteLineItems[q.id] ?? []
-                    return (
-                      <div key={q.id} className="rounded-lg border border-gray-200 bg-white overflow-hidden">
-                        <button
-                          onClick={() => setNestedQuote(q)}
-                          className="w-full flex items-center gap-3 p-3 hover:bg-blue-50/30 text-left transition-colors"
-                        >
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <div className="text-sm font-semibold text-gray-900">
-                                {q.total_cents > 0 ? formatCents(q.total_cents) : <span className="text-gray-500 font-normal">Price pending</span>}
-                              </div>
-                              <Badge tone={QUOTE_TONES[q.status]}>{QUOTE_LABELS[q.status] || q.status}</Badge>
-                              {q.payment_terms && <Badge>{q.payment_terms}</Badge>}
-                            </div>
-                            <div className="text-xs text-gray-500">{formatDate(q.created_at)}{q.accepted_at ? ` · accepted by ${q.accepted_by_name || 'you'} ${formatDate(q.accepted_at)}` : ''}</div>
-                          </div>
-                          {q.status === 'sent' && <Badge tone="blue">Needs approval</Badge>}
-                          <ArrowRight size={14} className="text-gray-400" />
-                        </button>
-
-                        {/* Inline line item breakdown */}
-                        {lineItems.length > 0 && (
-                          <div className="border-t border-gray-100 px-3 pt-2 pb-3 bg-gray-50/40">
-                            <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1.5">Line items</div>
-                            <div className="rounded overflow-hidden border border-gray-200 bg-white">
-                              <table className="w-full text-xs">
-                                <thead className="bg-gray-50">
-                                  <tr>
-                                    <th className="px-2 py-1.5 text-left font-semibold text-gray-600">Description</th>
-                                    <th className="px-2 py-1.5 text-right font-semibold text-gray-600 w-12">Qty</th>
-                                    <th className="px-2 py-1.5 text-right font-semibold text-gray-600 w-20">Unit</th>
-                                    <th className="px-2 py-1.5 text-right font-semibold text-gray-600 w-24">Total</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {lineItems.map((li) => (
-                                    <tr key={li.id} className="border-t border-gray-100">
-                                      <td className="px-2 py-1.5 text-gray-900">{li.description}</td>
-                                      <td className="px-2 py-1.5 text-right text-gray-700">{li.quantity}</td>
-                                      <td className="px-2 py-1.5 text-right text-gray-700">{formatCents(li.unit_sales_price_cents)}</td>
-                                      <td className="px-2 py-1.5 text-right text-gray-900 font-medium">{formatCents(li.total_sales_cents)}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-
-                            {/* Full breakdown */}
-                            {(() => {
-                              const b = deriveQuoteBreakdown(q, lineItems)
-                              return (
-                                <div className="mt-2 flex justify-end">
-                                  <div className="text-xs space-y-0.5 text-right">
-                                    <div className="text-gray-600">Items subtotal: <span className="text-gray-900 font-medium">{formatCents(b.items_subtotal || b.after_discount)}</span></div>
-                                    {b.discount > 0 && (
-                                      <div className="text-gray-600">Discount: <span className="text-red-600 font-medium">−{formatCents(b.discount)}</span></div>
-                                    )}
-                                    {b.delivery > 0 && (
-                                      <div className="text-gray-600">Delivery: <span className="text-gray-900">{formatCents(b.delivery)}</span></div>
-                                    )}
-                                    <div className="text-gray-600">VAT{b.vat_rate_pct ? ` (${b.vat_rate_pct}%)` : ''}: <span className="text-gray-900">{formatCents(b.vat)}</span></div>
-                                    <div className="text-gray-700 font-semibold pt-0.5 border-t border-gray-200">Total: <span className="text-gray-900">{formatCents(b.total)}</span></div>
-                                  </div>
-                                </div>
-                              )
-                            })()}
-
-                            {q.notes && (
-                              <div className="mt-2 text-xs text-gray-700 bg-blue-50 border border-blue-100 rounded p-2 whitespace-pre-wrap">
-                                <span className="text-[10px] uppercase tracking-wide text-blue-700 font-semibold block mb-0.5">Note on this quote</span>
-                                {q.notes}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </SectionBlock>
-
-          {/* ----- LOGISTICS BLOCK ----- */}
-          <SectionBlock
-            icon={Truck}
-            title="Logistics"
-            tone="blue"
-          >
-            <div className="space-y-3">
-              {/* Rolling estimated delivery — prominent */}
-              {orderEta && (
-                <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-                  <div className="w-9 h-9 rounded-full bg-emerald-500 text-white flex items-center justify-center flex-shrink-0">
-                    <Clock size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-emerald-900">
-                      Estimated delivery ~{orderEta.days} days · {formatEtaDate(orderEta.date)}
-                    </div>
-                    <div className="text-[11px] text-emerald-700/80">
-                      Rolling estimate from today. It locks to a firm date once your quote is accepted and the order becomes a project.
-                    </div>
-                  </div>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400">Shipping</div>
-                  <div className="text-gray-900">{proposal.shipment_type?.replace(/_/g, ' ') || '—'}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400">Your requested deadline</div>
-                  <div className="text-gray-900 inline-flex items-center gap-1.5">
-                    <Calendar size={12} className="text-gray-400" />{formatDate(proposal.deadline_at) || 'No deadline'}
-                  </div>
-                </div>
-              </div>
-              {proposal.shipment_type === 'warehouse' ? (
-                <div className="border border-blue-200 bg-blue-50 rounded-lg p-3">
-                  <div className="text-[10px] uppercase tracking-wide text-blue-700 mb-1">Recipient contact (for warehouse ship-outs)</div>
-                  {proposal.recipient_contact_name ? (
-                    <div className="text-[11px] text-gray-700">
-                      <span className="font-medium">{proposal.recipient_contact_name}</span>
-                      {proposal.recipient_contact_phone ? ` · ${proposal.recipient_contact_phone}` : ''}
-                      {proposal.recipient_contact_email ? ` · ${proposal.recipient_contact_email}` : ''}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-amber-700">No recipient contact captured — ask your account manager to add one.</div>
-                  )}
-                </div>
-              ) : address ? (
-                <div className="border border-gray-200 rounded-lg p-3 bg-white">
-                  <div className="text-[10px] uppercase tracking-wide text-gray-400 mb-1 flex items-center gap-1"><MapPin size={10} />Delivery address</div>
-                  <div className="text-sm font-medium text-gray-900">{address.label || address.street}</div>
-                  <div className="text-xs text-gray-600">{[address.street, address.house_number, address.postal_code, address.city, address.country].filter(Boolean).join(', ')}</div>
-                  {address.contact_name && (
-                    <div className="text-[11px] text-gray-500 mt-1.5 pt-1.5 border-t border-gray-100">
-                      {address.contact_name}{address.contact_phone ? ` · ${address.contact_phone}` : ''}{address.contact_email ? ` · ${address.contact_email}` : ''}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-xs text-gray-500">No address selected yet.</div>
-              )}
-            </div>
-          </SectionBlock>
-
-          {/* ----- TEAM ----- */}
-          {team.length > 0 && (
-            <SectionBlock
-              icon={UsersIcon}
-              title={`Team · ${team.length}`}
-            >
-              <div className="flex flex-wrap gap-2">
-                {team.map((pc) => {
-                  const c = pc.contacts
-                  if (!c) return null
-                  const initials = [c.first_name, c.last_name].filter(Boolean).map((n) => n[0]).join('').toUpperCase()
+        <div className="p-5 sm:p-8 space-y-8">
+          {/* ── Journey ── */}
+          {!muted && stageIdx >= 0 && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-5">
+              <div className="eyebrow mb-4">Where we are</div>
+              <ol className="grid grid-cols-5 gap-1">
+                {JOURNEY.map((s, i) => {
+                  const done = i < stageIdx, now = i === stageIdx
                   return (
-                    <div key={c.id} className="inline-flex items-center gap-2 border border-gray-200 rounded-full pl-1 pr-3 py-0.5 bg-white">
-                      <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center text-[10px] font-semibold text-gray-600 overflow-hidden">
-                        {c.profile_image_url ? <img src={c.profile_image_url} alt="" className="w-full h-full object-cover" /> : initials || '?'}
+                    <li key={s.id} className="flex flex-col items-center text-center">
+                      <div className="flex items-center w-full">
+                        <div className={`h-0.5 flex-1 ${i === 0 ? 'opacity-0' : i <= stageIdx ? 'bg-blue-600' : 'bg-gray-200'}`} />
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-xs font-bold ${done ? 'bg-blue-600 text-white' : now ? 'bg-blue-600 text-white ring-4 ring-blue-100' : 'bg-gray-100 text-gray-400'}`}>
+                          {done ? <CheckCircle2 size={15} /> : i + 1}
+                        </div>
+                        <div className={`h-0.5 flex-1 ${i === JOURNEY.length - 1 ? 'opacity-0' : i < stageIdx ? 'bg-blue-600' : 'bg-gray-200'}`} />
                       </div>
-                      <span className="text-xs text-gray-700">{c.first_name} {c.last_name}</span>
-                      {pc.role === 'lead' && <span className="text-[9px] px-1 rounded bg-blue-100 text-blue-700">Lead</span>}
+                      <div className={`mt-2 text-[11px] leading-tight ${now ? 'font-bold text-gray-900' : `hidden sm:block ${done ? 'text-gray-700' : 'text-gray-400'}`}`}>{s.label.replace(/\s*🎉/, '')}</div>
+                    </li>
+                  )
+                })}
+              </ol>
+            </div>
+          )}
+
+          {/* Only the customer-visible note. The proposal brief ("Project info (internal)" in the
+              team app, incl. the denied / on hold reason) is internal and never rendered here. */}
+          {proposal.notes_for_client && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 flex gap-4">
+              <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 text-sm font-semibold overflow-hidden flex-shrink-0">
+                {am?.avatar_url ? <img src={am.avatar_url} alt="" className="w-full h-full object-cover" /> : <MessageSquare size={16} />}
+              </div>
+              <div className="min-w-0">
+                <div className="eyebrow">A note from {am?.full_name?.split(' ')[0] || 'your account manager'}</div>
+                <div className="text-sm text-gray-800 whitespace-pre-wrap mt-1.5 leading-relaxed">{proposal.notes_for_client}</div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Your merch ── */}
+          <section>
+            <div className="flex items-end justify-between gap-3 mb-3">
+              <div>
+                <div className="eyebrow">Your merch</div>
+                <h3 className="display text-2xl text-gray-900 mt-1">{mergedItems.length ? `${mergedItems.length} product${mergedItems.length === 1 ? '' : 's'} in this proposal` : 'What would you like to make?'}</h3>
+              </div>
+              {pieces > 0 && <div className="hidden sm:block text-sm text-gray-500">{pieces.toLocaleString('nl-NL')} pieces in total</div>}
+            </div>
+            {mergedItems.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                {mergedItems.map((i) => {
+                  const d = designsByItemId[i.id]
+                  return (
+                    <ProposalItemCard key={i.id} item={i} design={d} line={lineByKey[i.id]} assets={d ? (designTeamAssets[d.id] ?? []) : []}
+                      fallbackPhoto={myCataloguePhotos[(i.description || '').trim().toLowerCase()]}
+                      quoteAccepted={quoteAccepted} onOpenDesign={setNestedDesign} onChanged={() => setRefresh((r) => r + 1)} />
+                  )
+                })}
+              </div>
+            )}
+            {!isClosed && (
+              <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-3">
+                <AddRequestedItem proposalId={proposal.id} company={company} contact={contact} onAdded={() => setRefresh((r) => r + 1)} />
+              </div>
+            )}
+          </section>
+
+          {/* ── Quote ── */}
+          <section>
+            <div className="eyebrow mb-3">Your quote</div>
+            {quotes.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-gray-200 p-5 flex items-center gap-3 text-sm text-gray-600">
+                <Receipt size={18} className="text-blue-600 flex-shrink-0" />
+                Your account manager is preparing the quote. You'll get an email as soon as it's ready.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {quotes.map((q) => {
+                  const lineItems = quoteLineItems[q.id] ?? []
+                  const b = deriveQuoteBreakdown(q, lineItems)
+                  const toApprove = q.status === 'sent'
+                  return (
+                    <div key={q.id} className={`bg-white rounded-2xl border overflow-hidden ${toApprove ? 'border-amber-300 ring-2 ring-amber-100' : 'border-gray-200'} ${q.status === 'declined' ? 'opacity-60' : ''}`}>
+                      <div className="p-5 flex items-start justify-between gap-4 flex-wrap">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge tone={QUOTE_TONES[q.status]}>{QUOTE_LABELS[q.status] || q.status}</Badge>
+                            {q.payment_terms && <span className="text-xs text-gray-500">{q.payment_terms}</span>}
+                          </div>
+                          <div className="display text-3xl text-gray-900 mt-2">{q.total_cents > 0 ? formatCents(b.total) : 'Price pending'}</div>
+                          <div className="text-xs text-gray-500 mt-0.5">
+                            {q.total_cents > 0 && <>incl. VAT · {formatCents(q.subtotal_cents)} excl. VAT · </>}
+                            {q.accepted_at ? `Approved by ${q.accepted_by_name || 'you'} on ${formatDate(q.accepted_at)}` : `Sent ${formatDate(q.sent_at || q.created_at)}`}
+                          </div>
+                        </div>
+                        <button onClick={() => setNestedQuote(q)}
+                          className={`inline-flex items-center gap-1.5 text-sm font-semibold rounded-full px-4 py-2 ${toApprove ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'}`}>
+                          {toApprove ? 'Review and approve' : 'View quote'}<ArrowRight size={14} />
+                        </button>
+                      </div>
+                      {lineItems.length > 0 && (
+                        <div className="border-t border-gray-100 px-5 py-4">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="text-[10px] uppercase tracking-[0.12em] text-gray-400">
+                                <th className="pb-2 text-left font-bold">Product</th>
+                                <th className="pb-2 text-right font-bold w-16">Qty</th>
+                                <th className="pb-2 text-right font-bold w-24 hidden sm:table-cell">Each</th>
+                                <th className="pb-2 text-right font-bold w-28">Total</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {lineItems.map((li) => (
+                                <tr key={li.id} className="border-t border-gray-100">
+                                  <td className="py-2 pr-2 text-gray-900">{li.description}</td>
+                                  <td className="py-2 text-right text-gray-600 tabular-nums">{li.quantity?.toLocaleString('nl-NL')}</td>
+                                  <td className="py-2 text-right text-gray-600 tabular-nums hidden sm:table-cell">{formatCents(li.unit_sales_price_cents)}</td>
+                                  <td className="py-2 text-right text-gray-900 font-medium tabular-nums">{formatCents(li.total_sales_cents)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <div className="mt-3 pt-3 border-t border-gray-100 flex justify-end">
+                            <dl className="text-sm w-full max-w-xs space-y-1">
+                              <div className="flex justify-between text-gray-600"><dt>Products</dt><dd className="tabular-nums">{formatCents(b.items_subtotal || b.after_discount)}</dd></div>
+                              {b.discount > 0 && <div className="flex justify-between text-gray-600"><dt>Discount</dt><dd className="tabular-nums text-green-700">−{formatCents(b.discount)}</dd></div>}
+                              {b.delivery > 0 && <div className="flex justify-between text-gray-600"><dt>Delivery</dt><dd className="tabular-nums">{formatCents(b.delivery)}</dd></div>}
+                              <div className="flex justify-between text-gray-600"><dt>VAT{b.vat_rate_pct ? ` (${b.vat_rate_pct}%)` : ''}</dt><dd className="tabular-nums">{formatCents(b.vat)}</dd></div>
+                              <div className="flex justify-between font-semibold text-gray-900 pt-1 border-t border-gray-200"><dt>Total</dt><dd className="tabular-nums">{formatCents(b.total)}</dd></div>
+                            </dl>
+                          </div>
+                          {q.notes && (
+                            <div className="mt-3 text-xs text-gray-700 bg-gray-50 rounded-xl p-3 whitespace-pre-wrap">
+                              <span className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold block mb-0.5">Note on this quote</span>{q.notes}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
               </div>
-            </SectionBlock>
-          )}
+            )}
+          </section>
+
+          {/* ── Delivery + your team ── */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white rounded-2xl border border-gray-200 p-5">
+              <div className="flex items-center gap-2 mb-3"><Truck size={16} className="text-blue-600" /><div className="eyebrow">Delivery</div></div>
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <div>
+                  <div className="text-[11px] text-gray-500">Your deadline</div>
+                  <div className="text-sm font-semibold text-gray-900">{formatDate(proposal.deadline_at) || 'Not set yet'}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-gray-500">Estimated delivery</div>
+                  <div className="text-sm font-semibold text-gray-900">{orderEta ? `${formatEtaDate(orderEta.date)}` : 'After approval'}</div>
+                </div>
+              </div>
+              {orderEta && <p className="text-[11px] text-gray-500 -mt-2 mb-4">About {orderEta.days} days from today. The date becomes fixed once the order is a project.</p>}
+              <div className="rounded-xl bg-gray-50 p-3.5">
+                {proposal.shipment_type === 'warehouse' ? (
+                  <>
+                    <div className="text-sm font-semibold text-gray-900 flex items-center gap-1.5"><Warehouse size={14} className="text-blue-600" />Custom95 warehouse</div>
+                    <div className="text-xs text-gray-600 mt-1">We store your merch and ship it whenever you ask.</div>
+                    {proposal.recipient_contact_name && <div className="text-xs text-gray-600 mt-2">Recipient on ship-out: <span className="font-medium text-gray-900">{proposal.recipient_contact_name}</span></div>}
+                  </>
+                ) : address ? (
+                  <div className="text-sm text-gray-700 leading-relaxed">
+                    <div className="font-semibold text-gray-900 flex items-center gap-1.5"><MapPin size={13} className="text-blue-600" />{address.label || address.street}</div>
+                    <div>{[address.street, address.house_number].filter(Boolean).join(' ')}</div>
+                    <div>{[address.postal_code, address.city].filter(Boolean).join(' ')}{address.country ? `, ${address.country}` : ''}</div>
+                    {address.contact_name && <div className="text-xs text-gray-500 mt-1">{address.contact_name}{address.contact_phone ? ` · ${address.contact_phone}` : ''}</div>}
+                  </div>
+                ) : (
+                  <div className="text-xs text-gray-500">{SHIPMENT_LABEL[proposal.shipment_type] || 'No delivery address yet'}. Your account manager confirms it with you.</div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-gray-200 p-5">
+              <div className="flex items-center gap-2 mb-3"><UsersIcon size={16} className="text-blue-600" /><div className="eyebrow">Your team</div></div>
+              <div className="space-y-4">
+                {am && (
+                  <PersonRow name={am.full_name} sub="Your account manager" image={am.avatar_url} initials={initialsOf(am.full_name)}
+                    actions={<div className="flex items-center gap-1.5">
+                      {am.email && <a href={`mailto:${am.email}?subject=${encodeURIComponent(`Proposal #${proposal.proposal_number}: ${proposal.name || ''}`)}`} title={`Email ${am.full_name}`} className="w-8 h-8 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center justify-center"><Mail size={14} /></a>}
+                      {am.phone && <a href={`tel:${am.phone}`} title={`Call ${am.full_name}`} className="w-8 h-8 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center justify-center"><Phone size={14} /></a>}
+                    </div>} />
+                )}
+                {leadContact && (
+                  <PersonRow name={`${leadContact.first_name || ''} ${leadContact.last_name || ''}`.trim()} sub="Requested by" image={leadContact.profile_image_url} initials={initialsOf(leadContact.first_name, leadContact.last_name)} />
+                )}
+                {team.filter((pc) => pc.role !== 'lead' && pc.contacts).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {team.filter((pc) => pc.role !== 'lead' && pc.contacts).map((pc) => (
+                      <span key={pc.contacts.id} className="inline-flex items-center gap-1.5 rounded-full bg-gray-50 ring-1 ring-gray-200 pl-1 pr-2.5 py-0.5 text-xs text-gray-700">
+                        <span className="w-5 h-5 rounded-full bg-gray-200 text-[9px] font-semibold flex items-center justify-center overflow-hidden">
+                          {pc.contacts.profile_image_url ? <img src={pc.contacts.profile_image_url} alt="" className="w-full h-full object-cover" /> : initialsOf(pc.contacts.first_name, pc.contacts.last_name)}
+                        </span>
+                        {pc.contacts.first_name} {pc.contacts.last_name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {!am && !leadContact && team.length === 0 && <div className="text-xs text-gray-500">Your account manager will be added here.</div>}
+              </div>
+            </div>
+          </div>
 
           {files.length > 0 && (
-            <SectionBlock icon={FileText} title={`Files · ${files.length}`}>
-              <div className="space-y-2">
+            <section>
+              <div className="eyebrow mb-3">Files</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {files.map((f) => (
-                  <a key={f.id} href={f.storage_url} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 bg-white border border-gray-200 rounded-lg hover:bg-gray-50">
-                    <FileText size={16} className="text-gray-400" />
+                  <a key={f.id} href={f.storage_url} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 bg-white rounded-xl border border-gray-200 hover:border-blue-300">
+                    <FileText size={16} className="text-blue-600" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm text-gray-900 truncate">{f.file_name}</div>
-                      <div className="text-xs text-gray-400">{f.file_type}</div>
+                      <div className="text-[11px] text-gray-400">{f.file_type}</div>
                     </div>
+                    <Download size={14} className="text-gray-400" />
                   </a>
                 ))}
               </div>
-            </SectionBlock>
+            </section>
           )}
         </div>
       </div>
