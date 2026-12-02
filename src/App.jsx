@@ -3,6 +3,7 @@ import { supabase } from './lib/supabase'
 import Auth from './components/Auth'
 import Layout from './components/Layout'
 import PlanActivation from './pages/PlanActivation'
+import Onboarding from './onboarding/Onboarding'
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -29,8 +30,11 @@ class ErrorBoundary extends Component {
   }
 }
 
-// Public, login-free: the Plan activation page (/start/<token>), reached from the AM's email.
+// Public, login-free pages: the Plan activation page (/start/<token>), reached from the AM's
+// email, and the portal guide (/onboarding).
 function publicRoute() {
+  // /onboarding: the portal guide (password page), no login needed.
+  if (window.location.pathname.replace(/\/+$/, '') === '/onboarding') return <Onboarding />
   const m = window.location.pathname.match(/^\/start\/([0-9a-f-]{36})\/?$/i)
   if (m) return <PlanActivation token={m[1]} preview={new URLSearchParams(window.location.search).get('preview') === '1'} />
   return null
