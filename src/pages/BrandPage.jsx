@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { PageHeader, Spinner, PrimaryButton, SecondaryButton, Badge, formatDate } from '../components/ui'
 import BrandAssetsSection from '../components/BrandAssetsSection'
+import BrandColoursSection from '../components/BrandColoursSection'
 import MyCatalogue from '../components/MyCatalogue'
 
 const EVENT_TYPES = [
@@ -549,7 +550,11 @@ function BrandingTab({ company, contact }) {
         <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
           <ImageIcon size={16} className="text-gray-400" />Brand assets
         </h2>
-        <p className="text-xs text-gray-500 mt-0.5">Your logos, fonts, guidelines, and photos. Reuse them when submitting design briefs.</p>
+        <p className="text-xs text-gray-500 mt-0.5">Your colours, logos, fonts, guidelines, and photos. Reuse them when submitting design briefs.</p>
+      </div>
+      {/* FB-197: brand colour codes */}
+      <div className="mb-5 pb-5 border-b border-gray-100">
+        <BrandColoursSection companyId={company?.id} canEdit={!!contact} />
       </div>
       <BrandAssetsSection company={company} contact={contact} />
     </div>
