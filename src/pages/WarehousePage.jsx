@@ -3,10 +3,11 @@ import { supabase } from '../lib/supabase'
 import {
   Package, TruckIcon, X, AlertTriangle, Activity, Plus, MapPin, Zap, Clock,
   ExternalLink, User, Mail, Phone, Calendar, Filter, Search, ArrowRight, Download,
-  RefreshCw, XCircle, CheckCircle2, Warehouse, Undo2, ArrowDownToLine,
+  RefreshCw, XCircle, CheckCircle2, Warehouse, Undo2, ArrowDownToLine, Pencil, Lock,
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState, Spinner, formatDate, formatCents, Badge, PrimaryButton, SecondaryButton } from '../components/ui'
 import RequestShipmentWizard from '../components/RequestShipmentWizard'
+import EditShipmentRequest from '../components/EditShipmentRequest'
 import RestockModal from '../components/RestockModal'
 import PartnerPlanUpsell from '../components/PartnerPlanUpsell'
 import { hasPartnerPlan } from '../lib/planBenefits'
@@ -283,7 +284,10 @@ function RequestCard({ request, items, onClick }) {
       {request.notes && (
         <div className="text-xs text-gray-600 bg-gray-50 rounded p-2 mt-3 whitespace-pre-wrap">{request.notes}</div>
       )}
-      <div className="text-[10px] text-gray-400 mt-2">Created {formatDate(request.created_at)}</div>
+      <div className="text-[10px] text-gray-400 mt-2">
+        Created {formatDate(request.created_at)}
+        {request.status === 'pending' && <span className="text-blue-600"> · Open to change it until we approve it</span>}
+      </div>
     </button>
   )
 }
@@ -676,6 +680,7 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
   const [loading, setLoading] = useState(true)
   const [selectedInv, setSelectedInv] = useState(null)
   const [selectedRequest, setSelectedRequest] = useState(null)
+  const [editingRequest, setEditingRequest] = useState(null) // { request, items } (FB-195)
   const [selectedShipment, setSelectedShipment] = useState(null)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [restockFor, setRestockFor] = useState(null) // array of inventory ids to preselect in the restock modal
@@ -1175,7 +1180,20 @@ export default function WarehousePage({ company, contact, onStartProposalWithIte
         <RequestDetail
           request={selectedRequest.request}
           items={selectedRequest.items}
+          // Warehouse-only members can change only their own requests (the database says the same).
+          canEdit={!warehouseOnly || selectedRequest.request.requested_by_contact_id === contact?.id}
+          onEdit={() => { setEditingRequest(selectedRequest); setSelectedRequest(null) }}
           onClose={() => setSelectedRequest(null)}
+        />
+      )}
+      {editingRequest && (
+        <EditShipmentRequest
+          request={editingRequest.request}
+          items={editingRequest.items}
+          company={company}
+          contact={contact}
+          onClose={() => setEditingRequest(null)}
+          onSaved={() => setRefresh((r) => r + 1)}
         />
       )}
       {selectedShipment && (
@@ -1366,7 +1384,7 @@ function StatTile({ label, value, sub, tone = 'gray' }) {
   )
 }
 
-function RequestDetail({ request, items, onClose }) {
+function RequestDetail({ request, items, canEdit = true, onEdit, onClose }) {
   const requester = request.requested_by_contact
   return (
     <div className="fixed inset-0 z-40 bg-black/30 flex justify-end" onClick={onClose}>
@@ -1384,6 +1402,23 @@ function RequestDetail({ request, items, onClose }) {
             {request.shipping_speed && <Badge tone={request.shipping_speed === 'express' ? 'purple' : 'gray'}>{request.shipping_speed}</Badge>}
             {request.ship_asap && <Badge tone="blue"><Zap size={10} className="mr-0.5" />ASAP</Badge>}
           </div>
+
+          {/* FB-195: change the request while it is pending; after that it is locked, and we say why. */}
+          {request.status === 'pending' && canEdit ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5">
+              <div className="text-xs text-blue-900">Need to add a phone number, change the items or add a note? You can until we approve the request.</div>
+              <PrimaryButton onClick={onEdit} className="shrink-0"><Pencil size={14} />Edit request</PrimaryButton>
+            </div>
+          ) : request.status === 'pending' ? (
+            <div className="text-xs text-gray-600 rounded-lg bg-gray-50 px-3 py-2.5 flex items-center gap-1.5">
+              <Lock size={12} className="text-gray-400 flex-shrink-0" />Only the colleague who sent this request can change it.
+            </div>
+          ) : request.status !== 'cancelled' ? (
+            <div className="text-xs text-gray-600 rounded-lg bg-gray-50 px-3 py-2.5 flex items-center gap-1.5">
+              <Lock size={12} className="text-gray-400 flex-shrink-0" />
+              {request.status === 'approved' ? 'We approved this request and are preparing it, so it can no longer be changed here.' : 'This request has shipped, so it can no longer be changed.'} Need a change? Contact your account manager.
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div><div className="text-xs text-gray-500">Delivery date</div><div className="text-gray-900 font-medium">{request.ship_asap ? 'ASAP' : formatDate(request.requested_date) || '—'}</div></div>

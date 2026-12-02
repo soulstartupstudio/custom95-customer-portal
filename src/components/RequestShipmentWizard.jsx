@@ -48,7 +48,9 @@ const addressTitle = (a) => a.label || `${a.street} ${a.house_number || ''}`
 const addressLine = (a) => [[a.street, a.house_number].filter(Boolean).join(' '), [a.postal_code, a.city].filter(Boolean).join(' '), a.country].filter(Boolean).join(', ')
 
 // --- Item picker ---
-function ItemPicker({ company, contact, onAdd, selectedByInventoryId }) {
+// Shows every orderable stock item (FB-195: no cap, the list scrolls). `heldByInventoryId`:
+// pieces this request already holds (editing a pending request), so they count as available.
+export function ItemPicker({ company, contact, onAdd, selectedByInventoryId, heldByInventoryId = null }) {
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -104,10 +106,13 @@ function ItemPicker({ company, contact, onAdd, selectedByInventoryId }) {
           className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
       </div>
+      <div className="text-[11px] text-gray-500 px-1">
+        {search ? `${filtered.length} of ${items.length} items` : `${items.length} item${items.length === 1 ? '' : 's'} in stock`}{filtered.length > 6 ? ' · scroll to see all' : ''}
+      </div>
       <div className="max-h-80 overflow-y-auto space-y-1 border border-gray-200 rounded-lg p-1">
-        {filtered.slice(0, 50).map((item) => {
+        {filtered.map((item) => {
           const picked = selectedByInventoryId.has(item.id)
-          const remaining = item.available_qty - (selectedByInventoryId.get(item.id) || 0)
+          const remaining = item.available_qty + (heldByInventoryId?.get(item.id) || 0) - (selectedByInventoryId.get(item.id) || 0)
           return (
             <button
               key={item.id}
