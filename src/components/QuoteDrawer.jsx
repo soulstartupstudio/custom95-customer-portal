@@ -5,6 +5,9 @@ import { StatusBadge, formatCents, formatDate, PrimaryButton, SecondaryButton, B
 import { optionRows, OPTION_FOOTNOTE } from '../lib/quoteOptions'
 import DesignBriefModal from './DesignBriefModal'
 
+// General & order terms: the customer must tick a box agreeing to these to accept a quote.
+const TERMS_URL = 'https://www.custom95.com/en/algemene-voorwaarden'
+
 const PIPELINE = [
   { id: 'draft', label: 'Finalising quote' },
   { id: 'sent', label: 'Ready for you' },
@@ -58,6 +61,7 @@ function Row({ label, value }) {
 export default function QuoteDrawer({ quote, company, contact, onClose, onUpdated }) {
   const [items, setItems] = useState([])
   const [feedback, setFeedback] = useState('')
+  const [termsOk, setTermsOk] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [mode, setMode] = useState(null)
@@ -99,11 +103,15 @@ export default function QuoteDrawer({ quote, company, contact, onClose, onUpdate
   const contactName = [contact?.first_name, contact?.last_name].filter(Boolean).join(' ')
 
   const accept = async () => {
+    if (!termsOk) { setError('Please tick the box to agree to our general and order terms.'); return }
     setBusy(true); setError(null)
+    const nowIso = new Date().toISOString()
     const { error: err } = await supabase.from('quotes').update({
       status: 'accepted',
-      accepted_at: new Date().toISOString(),
+      accepted_at: nowIso,
       accepted_by_name: contactName,
+      terms_accepted_at: nowIso,
+      terms_url: TERMS_URL,
     }).eq('id', quote.id)
     if (!err && feedback.trim()) {
       await supabase.from('comments').insert({
@@ -300,9 +308,22 @@ export default function QuoteDrawer({ quote, company, contact, onClose, onUpdate
                     placeholder="Any notes for the team? (optional)"
                     className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
+                  <label className="flex items-start gap-2.5 text-sm text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={termsOk}
+                      onChange={(e) => { setTermsOk(e.target.checked); setError(null) }}
+                      className="mt-0.5 w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                    />
+                    <span>
+                      I confirm this order and agree to the Custom95{' '}
+                      <a href={TERMS_URL} target="_blank" rel="noreferrer" className="text-blue-600 underline">general and order terms</a>{' '}
+                      (custom-made items, production &amp; delivery conditions).
+                    </span>
+                  </label>
                   <div className="flex gap-2 justify-end">
-                    <SecondaryButton onClick={() => { setMode(null); setFeedback('') }} disabled={busy}>Cancel</SecondaryButton>
-                    <PrimaryButton onClick={accept} disabled={busy}>
+                    <SecondaryButton onClick={() => { setMode(null); setFeedback(''); setTermsOk(false) }} disabled={busy}>Cancel</SecondaryButton>
+                    <PrimaryButton onClick={accept} disabled={busy || !termsOk}>
                       <Check size={14} />{busy ? 'Accepting…' : 'Confirm acceptance'}
                     </PrimaryButton>
                   </div>
