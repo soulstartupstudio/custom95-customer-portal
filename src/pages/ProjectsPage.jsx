@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import {
   FolderKanban, X, Truck, Calendar, FileText, LayoutGrid, List as ListIcon,
   Package, CheckCircle2, Clock, AlertTriangle, MapPin, ExternalLink, Wrench,
-  Palette, ArrowRight, Download, Receipt, CreditCard, Image as ImageIcon, Warehouse,
+  Palette, ArrowRight, Download, Receipt, CreditCard, Image as ImageIcon, Warehouse, RotateCw,
 } from 'lucide-react'
 import { PageHeader, StatusBadge, EmptyState, Spinner, formatCents, formatDate, Table, Badge, SecondaryButton, SectionBlock } from '../components/ui'
 import DesignDrawer from '../components/DesignDrawer'
@@ -11,6 +11,9 @@ import ProjectReviewModal from '../components/ProjectReviewModal'
 import { fetchDesignMockupUrls } from '../lib/designThumbnails'
 import { downloadInvoicePdf } from '../lib/downloadInvoice'
 import { lineUnitCents, lineTotalCents, lineSalesBreakdown } from '../lib/lineSales'
+import { fetchMyCatalogueItems, reorderLine, reorderOptions } from '../lib/myCatalogue'
+import { startReorder, reorderForm } from '../lib/reorder'
+import { itemLeadDays } from '../lib/eta'
 
 // Customer journey for projects (maps to projects.stage)
 const JOURNEY = [
@@ -94,7 +97,9 @@ function ProjectCard({ project, onClick, compact = false }) {
   )
 }
 
-function Kanban({ projects, onOpen }) {
+const COMPLETED_IN_PIPELINE = 5
+
+function Kanban({ projects, onOpen, onShowList }) {
   const byStage = useMemo(() => {
     const map = Object.fromEntries(JOURNEY.map((j) => [j.id, []]))
     for (const p of projects) {
@@ -116,12 +121,18 @@ function Kanban({ projects, onOpen }) {
           </div>
         </div>
       )}
+      {/* Six 256px columns overflowed the page: "Delivered" was cut off and "Completed",
+          the orders you would re-order, sat off-screen with no sign there was more.
+          The columns now share the width and only scroll on narrow screens. */}
       <div className="overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6 pb-2">
-        <div className="flex gap-3 min-w-max">
+        <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${JOURNEY.length}, minmax(168px, 1fr))` }}>
           {JOURNEY.map((stage, i) => {
-            const items = byStage[stage.id] ?? []
+            const all = byStage[stage.id] ?? []
+            // Completed keeps growing for years; show the latest few here, all of them in List.
+            const items = stage.id === 'completed' ? all.slice(0, COMPLETED_IN_PIPELINE) : all
+            const hidden = all.length - items.length
             return (
-              <div key={stage.id} className={`w-64 flex-shrink-0 rounded-xl border ${stage.tone} p-3`}>
+              <div key={stage.id} className={`min-w-0 rounded-xl border ${stage.tone} p-3`}>
                 <div className="flex items-center justify-between mb-1">
                   <div className="flex items-center gap-2">
                     <div className={`w-2 h-2 rounded-full ${stage.dot}`} />
@@ -135,6 +146,11 @@ function Kanban({ projects, onOpen }) {
                     <div className="text-[10px] text-gray-400 text-center py-4 bg-white/50 rounded border border-dashed border-gray-200">Nothing here</div>
                   ) : (
                     items.map((p) => <ProjectCard key={p.id} project={p} onClick={() => onOpen(p)} compact />)
+                  )}
+                  {hidden > 0 && onShowList && (
+                    <button type="button" onClick={onShowList} className="w-full text-[11px] font-medium text-blue-600 hover:underline py-1">
+                      +{hidden} more in List view
+                    </button>
                   )}
                 </div>
               </div>
@@ -165,7 +181,7 @@ const HEADLINE = {
   in_production: { now: 'Your merch is being made', next: 'Next: it ships to you once production is done.' },
   in_transit: { now: 'Your merch is on its way', next: 'Next: delivery — follow it with the tracking links below.' },
   delivered: { now: "It's here — enjoy your merch!", next: 'Tell us how it went: rate this project.' },
-  completed: { now: 'All wrapped up', next: 'Ready for the next drop? Reorder from your catalogue.' },
+  completed: { now: 'All wrapped up', next: 'Ready for the next drop? Order it again with one click, top right.' },
   dispute: { now: "We're sorting something out with you", next: 'We keep you posted by email until it is fixed.' },
   cancelled: { now: 'This project was cancelled', next: '' },
 }
@@ -430,6 +446,54 @@ export function ProjectDetail({ project, company, contact, onClose, onRate }) {
   const celebrate = ['delivered', 'completed'].includes(project.stage) || allDone
   const matchedIds = new Set(Object.values(designByItemId).map((d) => d.id))
   const unmatched = designs.filter((d) => d.status === 'approved' && !matchedIds.has(d.id))
+
+  // "Order again": the previous order is right here, so the re-order starts here too,
+  // with every product and its last quantity. Each line is matched to the customer's
+  // own catalogue (by its design, then by product) so it carries the approved artwork
+  // and their price bands; a line with no match goes to the team to price again.
+  const [reordering, setReordering] = useState(false)
+  const orderAgain = async () => {
+    if (!items.length || reordering) return
+    setReordering(true)
+    try {
+      const mine = await fetchMyCatalogueItems(company?.id || project.company_id)
+      const lines = items.map((li) => {
+        const match = (li.design_task_id && mine.find((m) => m._design_id === li.design_task_id))
+          || (li.catalogue_item_id && mine.find((m) => !m._custom && m.id === li.catalogue_item_id))
+        const sizes = li.size_breakdown && typeof li.size_breakdown === 'object' && Object.keys(li.size_breakdown).length ? li.size_breakdown : null
+        if (match) {
+          const { optionKeys } = reorderOptions(match)
+          return reorderLine(match, {
+            quantity: li.quantity || match.moq || null,
+            sizeBreakdown: optionKeys.length ? sizes : null,
+            leadDays: match._custom ? null : itemLeadDays(match),
+          })
+        }
+        const design = designByItemId[li.id]
+        return {
+          type: 'custom',
+          description: li.description,
+          category: 'Your product',
+          quantity: li.quantity || null,
+          photo_url: design?.display_image || null,
+          reference_url: design?.display_image || null,
+          source_design_id: li.design_task_id || null,
+          notes: `Re-order of project #${number}: ${li.description}${li.selected_colour ? ` · ${li.selected_colour}` : ''}`,
+          size_breakdown: sizes,
+          colour_choice: li.selected_colour || null,
+          tiers: [],
+          available_sizes: sizes ? Object.keys(sizes) : [],
+          available_colours: [],
+          available_customizations: [],
+          customization_choice_ids: [],
+        }
+      })
+      onClose?.()
+      startReorder(lines, reorderForm(project.name || `project #${number}`, { source: `project #${number}` }))
+    } finally {
+      setReordering(false)
+    }
+  }
   const isWarehouse = project.fulfilment_service === 'warehouse' || project.warehousing_needed
 
   return (
@@ -443,6 +507,11 @@ export function ProjectDetail({ project, company, contact, onClose, onRate }) {
               Project #{number}{project.from_proposal && project.from_proposal !== number ? ` · from proposal #${project.from_proposal}` : ''}
             </div>
             <div className="flex items-center gap-2">
+              {!isCancelled && items.length > 0 && (
+                <button onClick={orderAgain} disabled={reordering} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-60">
+                  <RotateCw size={13} className={reordering ? 'animate-spin' : ''} />{reordering ? 'Preparing…' : 'Order again'}
+                </button>
+              )}
               {(project.stage === 'delivered' || project.stage === 'completed') && (
                 <button onClick={onRate} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-white text-blue-700 hover:bg-blue-50">
                   <Palette size={13} />{project.review_completed ? 'Edit your review' : 'Rate this project'}
@@ -753,7 +822,7 @@ export default function ProjectsPage({ company, contact, deepLinkId, deepLinkRev
           </div>
 
           {view === 'kanban' ? (
-            <Kanban projects={rows} onOpen={setSelected} />
+            <Kanban projects={rows} onOpen={setSelected} onShowList={() => setView('list')} />
           ) : (
             <Table
               columns={[

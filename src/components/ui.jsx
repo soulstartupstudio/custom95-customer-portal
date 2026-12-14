@@ -210,6 +210,15 @@ export function deriveQuoteBreakdown(quote, lineItems = []) {
   }
 }
 
+// Catalogue categories are typed by hand in the team app, so the same category
+// arrives as "Bags" and "bags", "Other" and "other". Show one spelling, and use the
+// lowercased value as the key wherever categories are grouped or filtered.
+export function categoryLabel(c) {
+  const t = String(c ?? '').trim()
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''
+}
+export const categoryKey = (c) => String(c ?? '').trim().toLowerCase()
+
 export function formatDate(dateStr) {
   if (!dateStr) return null
   return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })

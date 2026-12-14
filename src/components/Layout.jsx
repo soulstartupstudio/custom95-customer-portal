@@ -27,7 +27,9 @@ const StartProposalWizard = lazy(() => import('./StartProposalWizard'))
 import { Spinner } from './ui'
 import WhatsAppButton from './WhatsAppButton'
 import ProposalDraftWidget from './ProposalDraftWidget'
-import { readProposalDraft, clearProposalDraft } from '../lib/proposalDraft'
+import { readProposalDraft, clearProposalDraft, isDraftMeaningful } from '../lib/proposalDraft'
+import { REORDER_EVENT } from '../lib/reorder'
+import DraftChoiceDialog from './DraftChoiceDialog'
 
 const tabs = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -71,6 +73,14 @@ export default function Layout({ session, contact, company }) {
   const [wizardPrefill, setWizardPrefill] = useState(null) // optional pre-loaded item
   const [wizardPrefillMulti, setWizardPrefillMulti] = useState(null) // { items, form } — e.g. warehouse restock
   const [wizardResume, setWizardResume] = useState(null)   // draft snapshot to resume from
+  const [wizardStartAt, setWizardStartAt] = useState(null) // step id to open on ('review' for a re-order)
+  // A second proposal opened while another is still in progress runs without
+  // autosave, so it never overwrites the one the customer already started.
+  const [wizardDetached, setWizardDetached] = useState(false)
+  const [draftChoice, setDraftChoice] = useState(null)     // pending open request while a draft exists
+  const [catalogueView, setCatalogueView] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('view') === 'mine' ? 'mine' : null } catch { return null }
+  })
   const [draft, setDraft] = useState(null)                 // in-progress proposal draft
   const [refreshKey, setRefreshKey] = useState(0)
   const [deepLink, setDeepLink] = useState(null) // { tab, id, review }
@@ -107,21 +117,42 @@ export default function Layout({ session, contact, company }) {
       const url = new URL(window.location.href)
       // Keep ?sub= on Settings (e.g. the direct-debit return link lands on Settings › Billing).
       const sub = activeTab === 'settings' ? url.searchParams.get('sub') : null
-      url.search = activeTab === 'dashboard' ? '' : `?tab=${activeTab}${sub ? `&sub=${encodeURIComponent(sub)}` : ''}`
+      const view = activeTab === 'catalogue' && catalogueView === 'mine' ? '&view=mine' : ''
+      url.search = activeTab === 'dashboard' ? '' : `?tab=${activeTab}${sub ? `&sub=${encodeURIComponent(sub)}` : ''}${view}`
       window.history.replaceState({}, '', url.toString())
       sessionStorage.setItem(TAB_STORAGE_KEY, activeTab)
     } catch { /* ignore */ }
-  }, [activeTab])
+  }, [activeTab, catalogueView])
 
   // Brandshop is always visible now — non-partners see a Partnership Plan upsell
   // inside the tab (the goal is to drive them onto a plan), rather than hiding it.
   const visibleTabs = warehouseOnly ? tabs.filter((t) => t.id === 'warehouse') : tabs
 
-  const openWizard = () => { setWizardPrefill(null); setWizardPrefillMulti(null); setWizardResume(null); setWizardOpen(true) }
-  const openWizardWithItem = (prefilled) => { setWizardPrefill(prefilled); setWizardPrefillMulti(null); setWizardResume(null); setWizardOpen(true) }
-  const openWizardWithItems = (items, form) => { setWizardPrefill(null); setWizardPrefillMulti({ items, form }); setWizardResume(null); setWizardOpen(true) }
-  const resumeWizardFromDraft = () => { setWizardPrefill(null); setWizardPrefillMulti(null); setWizardResume(draft); setWizardOpen(true) }
+  // Every way into the wizard goes through launch(). It used to start a fresh session
+  // that autosaved over whatever proposal was already in progress, so clicking
+  // Re-order (or Start proposal) silently threw away a half-written proposal.
+  const launch = ({ prefill = null, multi = null, resume = null, startAt = null, detached = false } = {}) => {
+    setWizardPrefill(prefill)
+    setWizardPrefillMulti(multi)
+    setWizardResume(resume)
+    setWizardStartAt(startAt)
+    setWizardDetached(detached)
+    setWizardOpen(true)
+  }
+  // If a proposal is already in progress, ask what to do with it first.
+  const guardedLaunch = (request) => {
+    const existing = company?.id ? readProposalDraft(company.id) : null
+    if (existing && isDraftMeaningful(existing)) { setDraftChoice({ request, draft: existing }); return }
+    launch(request)
+  }
+  const openWizard = () => guardedLaunch({})
+  const openWizardWithItem = (prefilled) => guardedLaunch({ prefill: prefilled })
+  const openWizardWithItems = (items, form) => guardedLaunch({ multi: { items, form } })
+  // A re-order skips the questions it has already answered and opens on Check & send.
+  const openQuickReorder = (items, form) => guardedLaunch({ multi: { items, form }, startAt: 'review' })
+  const resumeWizardFromDraft = () => launch({ resume: draft })
   const discardDraft = () => { clearProposalDraft(company?.id); setDraft(null) }
+  const openMyCatalogue = () => { setCatalogueView('mine'); setDeepLink(null); setActiveTab('catalogue') }
 
   const navigateTo = (tab, id) => {
     setDeepLink(id ? { tab, id } : null)
@@ -131,15 +162,20 @@ export default function Layout({ session, contact, company }) {
   // The Dashboard's empty-state button opens the wizard without needing a prop chain.
   useEffect(() => {
     const onStart = () => openWizard()
+    const onReorder = (e) => openQuickReorder(e.detail?.items || [], e.detail?.form || {})
     window.addEventListener('portal:start-proposal', onStart)
-    return () => window.removeEventListener('portal:start-proposal', onStart)
+    window.addEventListener(REORDER_EVENT, onReorder)
+    return () => {
+      window.removeEventListener('portal:start-proposal', onStart)
+      window.removeEventListener(REORDER_EVENT, onReorder)
+    }
   })
   const linkId = (tab) => (deepLink?.tab === tab ? deepLink.id : null)
 
   const renderContent = () => {
     if (warehouseOnly) return <WarehousePage company={company} contact={contact} warehouseOnly />
     switch (activeTab) {
-      case 'dashboard': return <DashboardPage key={refreshKey} session={session} contact={contact} company={company} navigate={setActiveTab} openRecord={navigateTo} />
+      case 'dashboard': return <DashboardPage key={refreshKey} session={session} contact={contact} company={company} navigate={setActiveTab} openRecord={navigateTo} onOpenMyCatalogue={openMyCatalogue} />
       case 'proposals': return <ProposalsPage key={refreshKey} company={company} contact={contact} onStartProposal={openWizard} onOpenProject={(id) => navigateTo('projects', id)} deepLinkId={linkId('proposals')} clearDeepLink={clearDeepLink} />
       case 'quotes': return <QuotesPage key={refreshKey} company={company} contact={contact} deepLinkId={linkId('quotes')} clearDeepLink={clearDeepLink} />
       case 'designs': return <DesignsPage key={refreshKey} company={company} contact={contact} deepLinkId={linkId('designs')} clearDeepLink={clearDeepLink} />
@@ -148,7 +184,7 @@ export default function Layout({ session, contact, company }) {
       case 'brand': return <BrandPage company={company} contact={contact} onStartProposalWithItems={openWizardWithItems} />
       case 'brandshop': return <BrandshopPage company={company} contact={contact} />
       case 'warehouse': return <WarehousePage company={company} contact={contact} onStartProposalWithItems={openWizardWithItems} />
-      case 'catalogue': return <CataloguePage company={company} contact={contact} onStartProposalWithItem={openWizardWithItem} onStartProposalWithItems={openWizardWithItems} />
+      case 'catalogue': return <CataloguePage company={company} contact={contact} onStartProposalWithItem={openWizardWithItem} onStartProposalWithItems={openWizardWithItems} view={catalogueView} onViewChange={setCatalogueView} />
       case 'contacts': return <ContactsPage company={company} contact={contact} />
       case 'settings': return <SettingsPage company={company} contact={contact} />
       case 'feedback': return <FeedbackPage company={company} deepLinkId={linkId('feedback')} clearDeepLink={clearDeepLink} />
@@ -289,11 +325,15 @@ export default function Layout({ session, contact, company }) {
           prefillItems={wizardPrefillMulti?.items}
           prefillForm={wizardPrefillMulti?.form}
           resumeDraft={wizardResume}
+          startAt={wizardStartAt}
+          persistDraft={!wizardDetached}
           onClose={() => {
             setWizardOpen(false)
             setWizardPrefill(null)
             setWizardPrefillMulti(null)
             setWizardResume(null)
+            setWizardStartAt(null)
+            setWizardDetached(false)
             // The wizard saves on every change, so re-read whatever it left behind
             if (company?.id) setDraft(readProposalDraft(company.id))
           }}
@@ -305,10 +345,24 @@ export default function Layout({ session, contact, company }) {
             setWizardPrefill(null)
             setWizardPrefillMulti(null)
             setWizardResume(null)
-            setDraft(null)
+            setWizardStartAt(null)
+            setWizardDetached(false)
+            // A separate proposal sent while another was in progress leaves that one saved.
+            setDraft(company?.id ? readProposalDraft(company.id) : null)
           }}
         />
         </Suspense>
+      )}
+
+      {draftChoice && (
+        <DraftChoiceDialog
+          draft={draftChoice.draft}
+          request={draftChoice.request}
+          onCancel={() => setDraftChoice(null)}
+          onContinue={(merged) => { setDraftChoice(null); launch({ resume: merged }) }}
+          onSeparate={() => { const r = draftChoice.request; setDraftChoice(null); launch({ ...r, detached: true }) }}
+          onStartOver={() => { const r = draftChoice.request; setDraftChoice(null); discardDraft(); launch(r) }}
+        />
       )}
     </div>
   )

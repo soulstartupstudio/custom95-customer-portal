@@ -27,6 +27,21 @@ export function lowestTierPrice(tiers) {
   return prices.length ? Math.min(...prices) : null
 }
 
+// The price a customer actually pays at the smallest order they can place: the
+// first priced tier. "from €2.45" next to "MOQ 50" read as €2.45 at 50 pcs, while
+// €2.45 only applies from the top tier; at 50 pcs the line cost €7.95. Show this
+// one as the headline and the lowest price only as "down to".
+// minQty: the product's own minimum (moq_sales), used when the first tier starts lower.
+export function entryTier(tiers, minQty = null) {
+  const priced = sortTiers(tiers).filter((t) => t.sales_price_cents != null)
+  if (!priced.length) return null
+  const qty = Math.max(minQty || 0, priced[0].qty_from ?? 0) || null
+  // the tier that covers that quantity (falls back to the first tier)
+  const hit = priced.find((t) => (t.qty_from ?? 0) <= (qty ?? 0) && (t.qty_to == null || (qty ?? 0) <= t.qty_to)) || priced[0]
+  const lowest = lowestTierPrice(priced)
+  return { price: hit.sales_price_cents, qty, lowest: lowest != null && lowest < hit.sales_price_cents ? lowest : null }
+}
+
 export async function fetchMyCatalogueItems(companyId) {
   if (!companyId) return []
   const { data } = await supabase
@@ -49,7 +64,7 @@ export async function fetchMyCatalogueItems(companyId) {
         _cc_id: r.id,
         id: r.id,
         name: r.custom_name || design?.title || 'Custom item',
-        category: 'Custom',
+        category: 'Your product',
         moq: r.moq || null,
         _cc_tiers: ccTiers,
         _available_sizes: parseSizes(r.available_sizes),
@@ -93,4 +108,59 @@ export function reorderNote(item) {
   if (sku) parts.push(`SKU ${sku.trim()}`)
   if (item._design_image) parts.push(`photo: ${item._design_image}`)
   return parts.join(' · ')
+}
+
+// What a re-order splits its quantity over: sizes (T-shirt), variants (postcard
+// designs) or nothing (one quantity). Shared by the re-order dialog and "Order again".
+export function reorderOptions(item) {
+  if (item._custom) {
+    if (item._available_sizes?.length) return { optionKeys: item._available_sizes, optionLabel: 'size', variantPhotos: {} }
+    if (item._variants?.length) {
+      return {
+        optionKeys: item._variants.map((v) => v.label),
+        optionLabel: 'variant',
+        variantPhotos: Object.fromEntries(item._variants.map((v) => [v.label, v.photo_url || null])),
+      }
+    }
+    return { optionKeys: [], optionLabel: 'size', variantPhotos: {} }
+  }
+  if (!item.size_variants || !item.available_sizes) return { optionKeys: [], optionLabel: 'size', variantPhotos: {} }
+  return { optionKeys: parseSizes(item.available_sizes), optionLabel: 'size', variantPhotos: {} }
+}
+
+// The wizard line for re-ordering a My-Catalogue item: the approved artwork and
+// locked spec, the customer's own price bands, and the quantity they asked for.
+// Used by the re-order dialog and by a project's "Order again", so both build
+// exactly the same line.
+export function reorderLine(item, { quantity, sizeBreakdown = null, tiers = null, leadDays = null } = {}) {
+  const isCustom = !!item._custom
+  const lockedSpec = item._locked_spec || null
+  const { optionKeys, optionLabel } = reorderOptions(item)
+  const mockup = item._design_image || item.main_photo_url || null
+  return {
+    type: isCustom ? 'custom' : 'catalogue',
+    catalogue_item_id: isCustom ? null : item.id,
+    company_catalogue_id: item._cc_id || null,
+    description: item._design_title || item.name,
+    category: isCustom ? 'Your product' : (item.category || null),
+    photo_url: mockup,
+    quantity,
+    moq: item.moq || null,
+    reference_url: mockup,
+    source_design_id: item._design_id || null,
+    notes: reorderNote(item),
+    tiers: tiers ?? item._cc_tiers ?? [],
+    _leadDays: leadDays,
+    colour_choice: lockedSpec?.colour_choice || null,
+    size_breakdown: sizeBreakdown,
+    pantone_code: lockedSpec?.pantone_code || null,
+    pantone_selected: !!lockedSpec?.pantone_code,
+    // Locked re-order: no colour/customization pickers in the cart; only the
+    // quantity split the product itself has.
+    available_colours: [],
+    available_sizes: optionKeys,
+    _options_label: optionLabel,
+    available_customizations: [],
+    customization_choice_ids: (lockedSpec?.customization_choices || []).map((c) => c.id).filter(Boolean),
+  }
 }

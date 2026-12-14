@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
   X, ChevronLeft, ChevronRight, Check, Package, MapPin, Plus, Truck,
@@ -13,7 +13,7 @@ import { calcShipment, normalizeCountry, guessProductDims, VAT_RATE, loadShippin
 
 const STEPS = [
   { id: 'items', label: 'Items', title: 'What do you want to send?', subtitle: 'Pick products from your stock and set how many pieces go out.' },
-  { id: 'addresses', label: 'Address', title: 'Where does it go?', subtitle: 'Choose one or more addresses. Each address needs a recipient the courier can reach.' },
+  { id: 'addresses', label: 'Address', title: 'Where does it go?', subtitle: 'Choose where it goes. The address needs a recipient the courier can reach.' },
   { id: 'shipping', label: 'Shipping & price', title: 'When should it arrive?', subtitle: 'Choose the delivery date and the shipping option. You see the price before you send the request.' },
   { id: 'review', label: 'Review', title: 'Check and send', subtitle: 'We reserve the stock as soon as you send the request.' },
 ]
@@ -156,11 +156,21 @@ function AddressPicker({ company, selectedIds, onChange, editTitle = 'Complete r
   const [editingId, setEditingId] = useState(null) // address id being edited, or 'new'
   const [search, setSearch] = useState('')
 
+  // Preselect the address marked Default the first time the list loads, when the
+  // courier can use it (recipient name, phone and email). It used to sit unselected
+  // under its "Default" badge on every shipment.
+  const defaultPickedRef = useRef(selectedIds.length > 0)
   const load = async () => {
     setLoading(true)
     const { data } = await supabase.from('addresses').select('*').eq('company_id', company.id).is('archived_at', null).order('is_default_delivery', { ascending: false })
-    setAddresses(data ?? [])
+    const rows = data ?? []
+    setAddresses(rows)
     setLoading(false)
+    if (!defaultPickedRef.current) {
+      defaultPickedRef.current = true
+      const def = rows.find((a) => a.is_default_delivery)
+      if (def && def.contact_name?.trim() && def.contact_phone?.trim() && def.contact_email?.trim() && !selectedIds.length) onChange([def.id])
+    }
   }
   useEffect(() => { load() }, [company.id])
 
@@ -362,7 +372,11 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
   }))) // [{ inventory_id, qty, max, product_name, product_photo_url, sku }]
   const [addressIds, setAddressIds] = useState([])
   const [addresses, setAddresses] = useState([])
-  const [shipAsap, setShipAsap] = useState(true)
+  // Delivery timing. "No rush" is the default: every service is on offer and the cheapest
+  // is picked. ASAP used to be the default, and ASAP only allows Express, so anyone who
+  // accepted the defaults paid the highest price for speed they had not asked for.
+  const [noRush, setNoRush] = useState(true)
+  const [shipAsap, setShipAsap] = useState(false)
   const [shipDate, setShipDate] = useState('')
   const [notes, setNotes] = useState('')
   // Customer's chosen shipping option per address: { [address_id]: option_id }
@@ -374,6 +388,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
   // FB-191 / Qonto (26 Nov 2026): event name on the shipment, and "What comes back?"
   // (none | all | some). Anything but "none" books the return pick-up below.
   const [eventName, setEventName] = useState('')
+  const [isEvent, setIsEvent] = useState(false)
   const [returnChoice, setReturnChoice] = useState('none')
   const [returnItemsNote, setReturnItemsNote] = useState('')
   const returnEnabled = returnChoice !== 'none'
@@ -455,7 +470,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
         !!a.contact_name?.trim() && !!a.contact_phone?.trim() && !!a.contact_email?.trim()
       )
     }
-    if (step === 2) return allAddressesPriced && (shipAsap || !!shipDate) && !dateTooEarly && !returnBeforeDelivery
+    if (step === 2) return allAddressesPriced && (noRush || shipAsap || !!shipDate) && !dateTooEarly && !returnBeforeDelivery
     return true
   }
 
@@ -540,6 +555,32 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
       return dirty ? next : prev
     })
   }, [expressOnly, shipAsap, shipDate, perAddress])
+
+  // Extra cost of ASAP (Express only) over the cheapest service, across all addresses.
+  const asapExtraCents = useMemo(() => {
+    let extra = 0
+    for (const p of perAddress) {
+      const price = (o) => Math.round((vatInclusive ? o.totalInclVat : o.total) * 100)
+      const all = p.options.map(price)
+      const express = p.options.filter(isExpress).map(price)
+      if (!all.length || !express.length) return null
+      extra += Math.min(...express) - Math.min(...all)
+    }
+    return perAddress.length ? extra : null
+  }, [perAddress, vatInclusive])
+
+  // Choosing "No rush" again puts every address back on its cheapest service.
+  const chooseNoRush = () => {
+    setNoRush(true); setShipAsap(false); setShipDate('')
+    setChosenOptionByAddress(() => {
+      const next = {}
+      for (const p of perAddress) {
+        const cheapest = [...p.options].sort((a, b) => a.total - b.total)[0]
+        if (cheapest) next[p.addr.id] = cheapest.id
+      }
+      return next
+    })
+  }
 
   const allAddressesPriced = perAddress.length > 0 && perAddress.every((p) => {
     const optId = chosenOptionByAddress[p.addr.id]
@@ -653,7 +694,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
       if (returnEnabled && !returnDate) return 'Choose the pick-up date for the return.'
     }
     if (step === 2) {
-      if (!shipAsap && !shipDate) return 'Choose a delivery date.'
+      if (!noRush && !shipAsap && !shipDate) return 'Choose a delivery date.'
       if (dateTooEarly) return 'That date is too soon. Choose a later date.'
       if (returnBeforeDelivery) return 'The return pick-up is before the delivery.'
       if (!allAddressesPriced) return 'Choose a shipping option.'
@@ -676,7 +717,12 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
       canNext={step < STEPS.length - 1 ? canAdvance() : !submitting}
       blockedReason={blockedReason}
       busy={submitting}
-      footerLeft={items.length ? <span className="text-sm text-gray-500">{items.length} product{items.length === 1 ? '' : 's'} · {units.toLocaleString('en-GB')} pcs{addressIds.length > 1 ? ` × ${addressIds.length} addresses` : ''}</span> : null}
+      footerLeft={items.length ? (() => {
+        // Two sizes of one sock are one product, not "2 products".
+        const productCount = new Set(items.map((i) => i.product_name)).size
+        const variants = items.length > productCount ? ` in ${items.length} variants` : ''
+        return <span className="text-sm text-gray-500">{productCount} product{productCount === 1 ? '' : 's'}{variants} · {units.toLocaleString('en-GB')} pcs{addressIds.length > 1 ? ` × ${addressIds.length} addresses` : ''}</span>
+      })() : null}
     >
       {/*
         translate="no" (in WizardShell): this wizard re-renders heavily. Google Translate reparents
@@ -729,7 +775,28 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
 
           {step === 1 && (
             <div className="space-y-3">
-              <p className="text-xs text-gray-500">Pick the delivery destination. It needs a recipient we can contact if the carrier has questions.</p>
+              <AddressPicker company={company} selectedIds={addressIds} onChange={setAddressIds} />
+
+              {/* Event name and the returns question only matter for an event; for a plain
+                  delivery to an office they were two extra questions on every shipment. */}
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 cursor-pointer">
+                <span>
+                  <span className="block text-sm font-medium text-gray-900">This shipment is for an event</span>
+                  <span className="block text-xs text-gray-500">Name it on every box and book a pick-up for what comes back.</span>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={isEvent}
+                  onChange={(e) => {
+                    setIsEvent(e.target.checked)
+                    if (!e.target.checked) { setEventName(''); setReturnChoice('none') }
+                  }}
+                  className="w-5 h-5 accent-blue-600 shrink-0"
+                />
+              </label>
+
+              {isEvent && (
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Event name <span className="font-normal text-gray-400">(optional)</span></label>
                 <input
@@ -741,9 +808,9 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
                 />
                 <div className="text-[11px] text-gray-500 mt-1">We write it on every box and use it in every update about this shipment.</div>
               </div>
+              )}
 
-              <AddressPicker company={company} selectedIds={addressIds} onChange={setAddressIds} />
-
+              {isEvent && (
               <div className={`rounded-lg border transition-colors ${returnEnabled ? 'border-blue-500 bg-blue-50/50' : 'border-gray-200 bg-white'}`}>
                 <div className="px-4 py-3">
                   <div className="text-sm font-medium text-gray-900 flex items-center gap-1.5"><Undo2 size={13} className="text-blue-600" />What comes back after the event?</div>
@@ -826,6 +893,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
                   </div>
                 )}
               </div>
+              )}
             </div>
           )}
 
@@ -938,27 +1006,42 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
                 <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={() => { setShipAsap(true); setShipDate('') }}
-                    className={`w-full px-4 py-3 border rounded-lg text-left transition-colors ${shipAsap ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}
+                    onClick={chooseNoRush}
+                    aria-pressed={noRush}
+                    className={`w-full px-4 py-3 border rounded-lg text-left transition-colors ${noRush ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}
                   >
                     <div className="flex items-center gap-2">
+                      <Truck size={14} className="text-blue-600" />
+                      <span className="text-sm font-medium text-gray-900">No rush</span>
+                      <span className="text-[10px] uppercase font-bold tracking-wide bg-green-100 text-green-700 px-1.5 py-0.5 rounded">Cheapest</span>
+                    </div>
+                    <div className="text-xs text-gray-500 mt-0.5">Every service is on offer and we pick the cheapest. You see when it arrives above.</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setNoRush(false); setShipAsap(true); setShipDate('') }}
+                    aria-pressed={shipAsap}
+                    className={`w-full px-4 py-3 border rounded-lg text-left transition-colors ${shipAsap ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Zap size={14} className="text-blue-600" />
                       <span className="text-sm font-medium text-gray-900">Deliver ASAP</span>
+                      {asapExtraCents > 0 && <span className="text-xs font-semibold text-amber-700">+{formatEur(asapExtraCents)} for Express</span>}
                     </div>
-                    <div className="text-xs text-gray-500 mt-0.5">We'll deliver as soon as we can process the request.</div>
+                    <div className="text-xs text-gray-500 mt-0.5">Express only. We deliver as soon as we can process the request.</div>
                   </button>
-                  <div className={`w-full px-4 py-3 border rounded-lg transition-colors ${!shipAsap ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
+                  <div className={`w-full px-4 py-3 border rounded-lg transition-colors ${!noRush && !shipAsap ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
                     <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="radio" checked={!shipAsap} onChange={() => setShipAsap(false)} className="accent-blue-600" />
+                      <input type="radio" checked={!noRush && !shipAsap} onChange={() => { setNoRush(false); setShipAsap(false) }} className="accent-blue-600" />
                       <span className="text-sm font-medium text-gray-900">Specific delivery date</span>
                     </label>
                     <div className="text-xs text-gray-500 mb-2">Day the package should arrive. Earliest possible: {formatEtaDate(etaDateFromDays(MIN_NOTICE_WORKING_DAYS))} ({MIN_NOTICE_WORKING_DAYS} working days from today).</div>
                     <input
                       type="date"
                       value={shipDate}
-                      onChange={(e) => { setShipDate(e.target.value); setShipAsap(false) }}
+                      onChange={(e) => { setShipDate(e.target.value); setShipAsap(false); setNoRush(false) }}
                       min={minDeliveryDate}
-                      disabled={shipAsap}
+                      disabled={noRush || shipAsap}
                       className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white disabled:opacity-50"
                     />
                   </div>
@@ -1033,7 +1116,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
                   </div>
                 )}
 
-                {!returnEnabled && (
+                {isEvent && !returnEnabled && (
                   <div className="pt-3 border-t border-gray-200 text-xs">
                     <div className="text-gray-500">What comes back</div>
                     <div className="text-gray-900 font-medium">Nothing</div>
@@ -1072,7 +1155,7 @@ export default function RequestShipmentWizard({ company, contact, onClose, onCre
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <div className="text-gray-500">Delivery</div>
-                      <div className="text-gray-900 font-medium">{shipAsap ? 'ASAP' : formatDate(shipDate) || '—'}</div>
+                      <div className="text-gray-900 font-medium">{shipAsap ? 'ASAP' : noRush ? 'No rush (cheapest service)' : formatDate(shipDate) || '—'}</div>
                     </div>
                     <div>
                       <div className="text-gray-500">Total units reserved</div>

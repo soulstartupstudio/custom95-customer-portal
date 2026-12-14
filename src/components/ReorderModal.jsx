@@ -4,7 +4,7 @@ import { teamGridTiers } from '../lib/catalogueTiers'
 import { X, Check, RotateCw, Package, Truck } from 'lucide-react'
 import { PrimaryButton, SecondaryButton, formatCents, formatCentsExact } from './ui'
 import { itemLeadDays } from '../lib/eta'
-import { sortTiers, reorderNote } from '../lib/myCatalogue'
+import { sortTiers, reorderOptions, reorderLine } from '../lib/myCatalogue'
 
 function getTierPrice(tiers, qty) {
   if (!tiers?.length || !qty) return null
@@ -34,21 +34,7 @@ export default function ReorderModal({ item, company, contact, onClose, onStartN
 
   // What the customer splits the quantity over: sizes (T-shirt), variants
   // (postcard designs) or nothing (one quantity field).
-  const { optionKeys, optionLabel, variantPhotos } = useMemo(() => {
-    if (isCustom) {
-      if (item._available_sizes?.length) return { optionKeys: item._available_sizes, optionLabel: 'size', variantPhotos: {} }
-      if (item._variants?.length) {
-        return {
-          optionKeys: item._variants.map((v) => v.label),
-          optionLabel: 'variant',
-          variantPhotos: Object.fromEntries(item._variants.map((v) => [v.label, v.photo_url || null])),
-        }
-      }
-      return { optionKeys: [], optionLabel: 'size', variantPhotos: {} }
-    }
-    if (!item.size_variants || !item.available_sizes) return { optionKeys: [], optionLabel: 'size', variantPhotos: {} }
-    return { optionKeys: item.available_sizes.split(/[,\n;]+/).map((s) => s.trim()).filter(Boolean), optionLabel: 'size', variantPhotos: {} }
-  }, [item, isCustom])
+  const { optionKeys, optionLabel, variantPhotos } = useMemo(() => reorderOptions(item), [item])
 
   const [tiers, setTiers] = useState(() => item._cc_tiers || [])
   const [qty, setQty] = useState(moq || item.moq_sales || 50)
@@ -84,32 +70,12 @@ export default function ReorderModal({ item, company, contact, onClose, onStartN
 
   const startNew = () => {
     if (!canStart) { setError(moq ? `Minimum order quantity is ${moq}.` : 'Enter a quantity first.'); return }
-    onStartNewProposal?.({
-      type: isCustom ? 'custom' : 'catalogue',
-      catalogue_item_id: baseId,
-      company_catalogue_id: item._cc_id || null,
-      description: title,
-      category: item.category || null,
-      photo_url: mockup,
+    onStartNewProposal?.(reorderLine(item, {
       quantity: effectiveQty,
-      moq,
-      reference_url: mockup,
-      source_design_id: item._design_id || null,
-      notes: reorderNote(item),
+      sizeBreakdown: cleanSizes(),
       tiers,
-      _leadDays: isCustom ? null : itemLeadDays(item),
-      colour_choice: lockedSpec?.colour_choice || null,
-      size_breakdown: cleanSizes(),
-      pantone_code: lockedSpec?.pantone_code || null,
-      pantone_selected: !!lockedSpec?.pantone_code,
-      // Locked re-order: no colour/customization pickers in the wizard cart; only
-      // the quantity split the product itself has.
-      available_colours: [],
-      available_sizes: optionKeys,
-      _options_label: optionLabel,
-      available_customizations: [],
-      customization_choice_ids: (lockedSpec?.customization_choices || []).map((c) => c.id).filter(Boolean),
-    })
+      leadDays: isCustom ? null : itemLeadDays(item),
+    }))
     onClose()
   }
 
@@ -215,18 +181,19 @@ export default function ReorderModal({ item, company, contact, onClose, onStartN
             )}
             <div className="text-[10px] text-blue-700/70">
               {lineTotal != null || effectiveQty === 0
-                ? 'Prices excl. VAT — your quote is ready to accept as soon as you submit.'
+                ? 'Prices excl. VAT — your quote is ready to accept as soon as you send it.'
                 : 'Above the listed quantities our team quotes the price for you.'}
             </div>
           </div>
 
           {error && <div className="text-sm text-red-600 bg-red-50 rounded-lg p-2">{error}</div>}
+          <p className="text-xs text-gray-500">Next: check the delivery address and send. One click, no forms.</p>
         </div>
 
         <div className="px-5 py-4 border-t border-gray-200 flex items-center gap-2">
           <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
           <PrimaryButton onClick={startNew} disabled={!canStart} className="flex-1 justify-center">
-            <RotateCw size={16} />Start a proposal{lineTotal != null && <span className="ml-1 font-normal text-blue-100">· {formatCentsExact(lineTotal)}</span>}
+            <RotateCw size={16} />Re-order{lineTotal != null && <span className="ml-1 font-normal text-blue-100">· {formatCentsExact(lineTotal)}</span>}
           </PrimaryButton>
         </div>
       </div>

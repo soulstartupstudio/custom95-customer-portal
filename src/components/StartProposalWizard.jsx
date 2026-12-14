@@ -6,23 +6,27 @@ import {
   Package, FileText, Plus, Trash2, Search, Upload, Image as ImageIcon, Star,
   MapPin, Users, Mail, Phone,
 } from 'lucide-react'
-import { PrimaryButton, SecondaryButton, formatCents, formatCentsExact } from './ui'
+import { PrimaryButton, SecondaryButton, formatCents, formatCentsExact, categoryLabel } from './ui'
 import { hasPartnerPlan, requestPlanInterest } from '../lib/planBenefits'
-import { fetchMyCatalogueItems, reorderNote, lowestTierPrice } from '../lib/myCatalogue'
+import { fetchMyCatalogueItems, reorderNote, entryTier } from '../lib/myCatalogue'
 import { Lock } from 'lucide-react'
-import { saveProposalDraft, clearProposalDraft, isDraftMeaningful } from '../lib/proposalDraft'
+import { saveProposalDraft, clearProposalDraft, isDraftMeaningful, PROPOSAL_STEPS, draftStepIndex } from '../lib/proposalDraft'
 import { itemLeadDays, orderLeadDays, rollingEtaDate, formatEtaDate } from '../lib/eta'
 import { fetchMerchCreditBalance } from '../lib/loyalty'
 import { Gift, Briefcase, PartyPopper, ShoppingBag, UserPlus, Mic, TreePine, Rocket, MoreHorizontal, Pencil, AlertTriangle } from 'lucide-react'
 import WizardShell from './WizardShell'
 
-const STEPS = [
-  { id: 'basics', label: 'Basics', title: 'What is it for?', subtitle: 'Tell us the occasion and what you have in mind. It takes about 3 minutes.' },
-  { id: 'items', label: 'Items', title: 'What do you need?', subtitle: 'Pick products and quantities, or let our team come up with ideas.' },
-  { id: 'delivery', label: 'Delivery', title: 'Where does it go?', subtitle: 'One address, a list of recipients, or into our warehouse.' },
-  { id: 'team', label: 'Team', title: 'Who is involved?', subtitle: 'Colleagues you add get the updates and can approve quotes and designs.' },
-  { id: 'review', label: 'Review', title: 'Check and send', subtitle: 'We reply with a quote. Your account manager follows up within one business day.' },
-]
+// Four steps. "Team" used to be a step of its own for a choice that already has the
+// right default (you); it now sits on Check & send. The ids are shared with the
+// "Proposal in progress" widget through PROPOSAL_STEPS.
+const STEP_COPY = {
+  basics: { title: 'What is it for?', subtitle: 'Tell us the occasion and what you have in mind. It takes about 2 minutes.' },
+  items: { title: 'What do you need?', subtitle: 'Pick products and quantities, or let our team come up with ideas.' },
+  delivery: { title: 'Where does it go?', subtitle: 'One address, a list of recipients, or into our warehouse.' },
+  review: { title: 'Check and send', subtitle: 'We reply with a quote. Your account manager follows up within one business day.' },
+}
+const STEPS = PROPOSAL_STEPS.map((st) => ({ ...st, ...STEP_COPY[st.id] }))
+const stepIndex = (id) => STEPS.findIndex((st) => st.id === id)
 
 // Shown on estimates so they match the quote the customer is about to see.
 const VAT_RATE = 0.21
@@ -174,7 +178,7 @@ function CataloguePicker({ mode, company, onPick }) {
       <div className="max-h-80 overflow-y-auto space-y-1 border border-gray-200 rounded-lg p-1">
         {filtered.slice(0, 50).map((item) => {
           const tiers = tiersByItem[item.id] ?? []
-          const minPrice = Math.min(...tiers.filter((t) => !t.is_sample_tier).map((t) => t.sales_price_cents).filter((n) => n != null))
+          const entry = entryTier(tiers, item.moq_sales)
           return (
             <button
               key={item.id}
@@ -191,13 +195,16 @@ function CataloguePicker({ mode, company, onPick }) {
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-gray-900 truncate">{item.name}</div>
                 <div className="text-xs text-gray-500 truncate">
-                  {item.category || 'Product'}
-                  {item.moq_sales ? ` · MOQ ${item.moq_sales}` : ''}
+                  {categoryLabel(item.category) || 'Product'}
+                  {item.moq_sales ? ` · min. ${item.moq_sales} pcs` : ''}
                 </div>
               </div>
               <div className="text-right">
-                {Number.isFinite(minPrice) && (
-                  <div className="text-xs text-gray-500">from {formatCents(minPrice)}</div>
+                {entry && (
+                  <div className="text-xs text-gray-500">
+                    <span className="font-medium text-gray-800">{formatCentsExact(entry.price)}</span>{entry.qty ? ` at ${entry.qty} pcs` : ''}
+                    {entry.lowest != null && <span className="block text-[10px] text-gray-400">down to {formatCentsExact(entry.lowest)}</span>}
+                  </div>
                 )}
                 <div className="text-xs text-blue-600 font-medium mt-0.5">Add</div>
               </div>
@@ -267,7 +274,7 @@ function MyCataloguePicker({ company, onPick }) {
             </div>
             <div className="text-right">
               <div className="text-[10px] text-emerald-600 font-medium inline-flex items-center gap-1"><Star size={10} />Re-order</div>
-              {lowestTierPrice(item._cc_tiers) != null && <div className="text-[10px] text-gray-500">from {formatCentsExact(lowestTierPrice(item._cc_tiers))}</div>}
+              {(() => { const e = entryTier(item._cc_tiers, item.moq_sales); return e ? <div className="text-[10px] text-gray-500">{formatCentsExact(e.price)}{e.qty ? ` at ${e.qty} pcs` : ''}</div> : null })()}
             </div>
           </button>
         ))}
@@ -587,8 +594,20 @@ function CartRow({ item: it, idx, onUpdate, onRemove }) {
               {hasSizes && (
                 <div>
                   <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-1 font-semibold flex items-center gap-2">
-                    <span>Quantity per {it._options_label || 'size'}</span>
-                    <span className="text-gray-400 normal-case font-normal">Total: <strong className="text-gray-700">{it.quantity ?? 0}</strong>{it.moq ? ` · min ${it.moq}` : ''}</span>
+                    {/* "Total: 50" above boxes reading 0 looked like a required split that
+                        did not add up. Say it is optional and how much is assigned. */}
+                    <span>Split per {it._options_label || 'size'} <span className="normal-case font-normal text-gray-400">(optional)</span></span>
+                    {(() => {
+                      const assigned = Object.values(it.size_breakdown || {}).reduce((a, b) => a + (Number(b) || 0), 0)
+                      return (
+                        <span className="text-gray-400 normal-case font-normal">
+                          {assigned > 0
+                            ? <>Total <strong className="text-gray-700">{assigned}</strong> pcs, from the sizes</>
+                            : <>Fill in sizes to set the total, or leave empty and we ask later</>}
+                          {it.moq ? ` · min ${it.moq}` : ''}
+                        </span>
+                      )
+                    })()}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {it.available_sizes.map((s) => (
@@ -1025,17 +1044,25 @@ function ReviewBlock({ title, onEdit, children }) {
     <section className="bg-white rounded-2xl border border-gray-200 p-4">
       <div className="flex items-center justify-between mb-2">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">{title}</p>
-        <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"><Pencil size={12} />Edit</button>
+        {onEdit && <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"><Pencil size={12} />Edit</button>}
       </div>
       {children}
     </section>
   )
 }
 
-export default function StartProposalWizard({ company, contact, onClose, onCreated, prefillItem, prefillItems, prefillForm, resumeDraft }) {
+// startAt: step id to open on ('review' for a re-order, whose questions are already answered).
+// persistDraft: false when another proposal is already in progress, so this session
+// never autosaves over it (see DraftChoiceDialog).
+export default function StartProposalWizard({ company, contact, onClose, onCreated, prefillItem, prefillItems, prefillForm, resumeDraft, startAt = null, persistDraft = true }) {
   // With a multi-item prefill (e.g. warehouse restock) the basics are pre-filled,
   // so land straight on the Items step: set quantities, see prices, add more.
-  const [step, setStep] = useState(resumeDraft?.step ?? (prefillItems?.length ? 1 : 0))
+  const [step, setStep] = useState(() => {
+    if (resumeDraft) return draftStepIndex(resumeDraft)
+    if (startAt && stepIndex(startAt) >= 0) return stepIndex(startAt)
+    return prefillItems?.length ? stepIndex('items') : 0
+  })
+  const stepId = STEPS[step]?.id
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
   const [done, setDone] = useState(null) // { quoteSent: true } once a priced re-order's quote went out
@@ -1071,7 +1098,36 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
     }]
   })
   const [addressIds, setAddressIds] = useState(resumeDraft?.addressIds ?? [])
-  const [addresses, setAddresses] = useState([]) // populated by AddressPicker via onAddressesLoaded
+  const [addresses, setAddresses] = useState([]) // loaded here; AddressPicker keeps it fresh via onAddressesLoaded
+
+  // Load addresses up front (a re-order opens on Check & send and never mounts the
+  // Delivery step's picker) and preselect the address marked Default. It used to sit
+  // unselected under a "Default" badge while the summary claimed "One address", so a
+  // customer could send a proposal believing it went to their office when none was set.
+  // Only a default the courier can use (name, phone and email) is preselected; one
+  // without a contact would block Next, which an optional field must not do.
+  const defaultPickedRef = useRef(!!resumeDraft)
+  const initialShipmentType = useRef(resumeDraft?.form?.shipment_type ?? prefillForm?.shipment_type ?? 'one_address').current
+  useEffect(() => {
+    if (!company?.id) return
+    let cancelled = false
+    ;(async () => {
+      const { data } = await supabase
+        .from('addresses').select('*')
+        .eq('company_id', company.id).is('archived_at', null)
+        .order('is_default_delivery', { ascending: false })
+      if (cancelled) return
+      const rows = data ?? []
+      setAddresses(rows)
+      if (defaultPickedRef.current) return
+      defaultPickedRef.current = true
+      const def = rows.find((a) => a.is_default_delivery)
+      if (initialShipmentType === 'one_address' && def && def.contact_name && def.contact_phone && def.contact_email) {
+        setAddressIds((ids) => (ids.length ? ids : [def.id]))
+      }
+    })()
+    return () => { cancelled = true }
+  }, [company?.id])
   const [teamIds, setTeamIds] = useState(resumeDraft?.teamIds ?? (contact?.id ? [contact.id] : []))
   // Warehouse storage is a Partnership Plan feature — non-partners can flag interest
   // to their account manager right from here. null | 'sending' | 'sent' | 'error'.
@@ -1118,15 +1174,34 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
   const submittingRef = useRef(false)
   submittingRef.current = submitting
   useEffect(() => {
-    if (!company?.id || submittingRef.current) return
-    const snapshot = { step, form, items, addressIds, teamIds, merchCreditApplied }
+    if (!company?.id || submittingRef.current || !persistDraft) return
+    const snapshot = { step, stepId, form, items, addressIds, teamIds, merchCreditApplied }
     if (isDraftMeaningful(snapshot)) {
       saveProposalDraft(company.id, snapshot)
     }
-  }, [company?.id, step, form, items, addressIds, teamIds, merchCreditApplied])
+  }, [company?.id, step, stepId, form, items, addressIds, teamIds, merchCreditApplied, persistDraft])
+
+  // The proposal name follows the occasion ("Employee gift · December 2026") until the
+  // customer types their own: inventing a title was busywork that blocked step 1.
+  const nameTouchedRef = useRef(!!(resumeDraft?.form?.name?.trim() || prefillForm?.name || prefillItem))
+  const autoName = (occasion, other) => {
+    const label = occasion === 'Other' ? (other || '').trim() : occasion
+    if (!label) return ''
+    return `${label} · ${new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}`
+  }
+  // Show every missing field on step 1 at once, after the customer tries to continue,
+  // instead of revealing them one by one behind a greyed-out Next.
+  const [showBasicsErrors, setShowBasicsErrors] = useState(false)
 
   const update = (k, v) => {
-    setForm((f) => ({ ...f, [k]: v }))
+    if (k === 'name') nameTouchedRef.current = true
+    setForm((f) => {
+      const next = { ...f, [k]: v }
+      if ((k === 'occasion' || k === 'occasion_other') && !nameTouchedRef.current) {
+        next.name = autoName(next.occasion, next.occasion_other)
+      }
+      return next
+    })
     if (k === 'shipment_type') setAddressIds([])
   }
 
@@ -1275,6 +1350,17 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
       return !!(a && a.contact_name && a.contact_phone && a.contact_email)
     })
   }
+  // The chosen address(es) by name, for the summary and Check & send, instead of
+  // "1 address" — so the customer can see where it is actually going.
+  const addressSummary = (() => {
+    if (!addressIds.length) return null
+    const byId = Object.fromEntries((addresses || []).map((a) => [a.id, a]))
+    const names = addressIds.map((id) => byId[id]).filter(Boolean)
+      .map((a) => [a.label || [a.street, a.house_number].filter(Boolean).join(' '), a.city].filter(Boolean).join(', '))
+    if (!names.length) return `${addressIds.length} address${addressIds.length === 1 ? '' : 'es'}`
+    return names.length === 1 ? names[0] : `${names[0]} + ${names.length - 1} more`
+  })()
+
   // Every item needs a quantity before we can price / move on — except the
   // "let our team suggest ideas" line, which is intentionally open-ended.
   const allItemsHaveQty = items.length > 0 && items.every((it) => it.is_suggestion || ((it.quantity ?? 0) > 0 && !(it.moq && (it.quantity ?? 0) < it.moq)))
@@ -1296,11 +1382,11 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
   )
 
   const canAdvance = () => {
-    if (step === 0) return !!form.name.trim() && !!form.occasion && (form.occasion !== 'Other' || form.occasion_other.trim()) && !!form.brief_notes.trim()
+    if (stepId === 'basics') return !!form.name.trim() && !!form.occasion && (form.occasion !== 'Other' || form.occasion_other.trim()) && !!form.brief_notes.trim()
     // Items are optional — a customer may not know yet, or want us to suggest
     // things. If they do add items, each still needs a quantity to be priceable.
-    if (step === 1) return items.length === 0 || allItemsHaveQty
-    if (step === 2) {
+    if (stepId === 'items') return items.length === 0 || allItemsHaveQty
+    if (stepId === 'delivery') {
       if (!form.shipment_type) return false
       // Warehouse storage is a Partnership Plan feature.
       if (form.shipment_type === 'warehouse') return partner
@@ -1311,11 +1397,30 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
       }
       return true
     }
-    if (step === 3) return true
     return true
   }
 
+  const basicsMissing = {
+    name: !form.name.trim(),
+    occasion: !form.occasion || (form.occasion === 'Other' && !form.occasion_other.trim()),
+    brief: !form.brief_notes.trim(),
+  }
+  const basicsComplete = !basicsMissing.name && !basicsMissing.occasion && !basicsMissing.brief
+  // Mark every missing field and put the cursor in the first one.
+  const flagBasics = () => {
+    setShowBasicsErrors(true)
+    setTimeout(() => {
+      const first = basicsMissing.name ? 'pw-name' : basicsMissing.occasion ? 'pw-occasion' : 'pw-brief'
+      const el = document.getElementById(first)
+      el?.focus?.()
+      el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }, 0)
+  }
+
   const submit = async () => {
+    // A proposal opened straight on Check & send (a re-order, or one added to a draft)
+    // never passed step 1: make sure the basics are there before sending.
+    if (!basicsComplete) { setStep(stepIndex('basics')); flagBasics(); return }
     setSubmitting(true)
     setError(null)
     const occasion = form.occasion === 'Other' ? form.occasion_other.trim() : form.occasion
@@ -1423,7 +1528,8 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
     }
 
     // Submitted — wipe the in-progress draft
-    clearProposalDraft(company.id)
+    // A separate proposal sent while another was in progress leaves that one saved.
+    if (persistDraft) clearProposalDraft(company.id)
     setSubmitting(false)
     if (quoteSent) { setDone({ quoteSent: true }); return }
     onCreated?.()
@@ -1450,14 +1556,10 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
   const occasionLabel = form.occasion === 'Other' ? (form.occasion_other || 'Other') : form.occasion
   const deadlineBeforeEta = !!(form.deadline_at && orderEta && orderEta.date && new Date(`${form.deadline_at}T23:59:59`) < orderEta.date)
   const blockedReason = (() => {
-    if (step === 0) {
-      if (!form.name.trim()) return 'Give your proposal a name.'
-      if (!form.occasion) return 'Choose the occasion.'
-      if (form.occasion === 'Other' && !form.occasion_other.trim()) return 'Tell us the occasion.'
-      if (!form.brief_notes.trim()) return 'Write a short brief.'
-    }
-    if (step === 1 && items.length && !allItemsHaveQty) return 'Enter a quantity (at least the minimum) for every product.'
-    if (step === 2) {
+    // Step 1 marks its missing fields in place once the customer presses Next.
+    if (stepId === 'basics') return showBasicsErrors ? 'Fill in the fields marked in red.' : null
+    if (stepId === 'items' && items.length && !allItemsHaveQty) return 'Enter a quantity (at least the minimum) for every product.'
+    if (stepId === 'delivery') {
       if (form.shipment_type === 'warehouse' && !partner) return 'Warehouse storage is part of a Partnership Plan.'
       if (needsAddress && addressIds.length > 0 && !selectedAddrsHaveContact()) return 'Add an on-site contact to the address.'
     }
@@ -1501,13 +1603,14 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
           )}
         </div>
       )}
-      {step >= 2 && (
+      {step >= stepIndex('delivery') && (
         <div className="text-sm">
           <p className="text-xs font-semibold text-gray-700 mb-1">Delivery</p>
-          <p className="text-gray-800">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}{needsAddress && addressIds.length ? ` · ${addressIds.length} address${addressIds.length === 1 ? '' : 'es'}` : ''}</p>
+          <p className="text-gray-800">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}</p>
+          {needsAddress && <p className="text-gray-600">{addressSummary || 'No address yet: we ask you before shipping'}</p>}
         </div>
       )}
-      {merchBalance > 0 && step < 4 && (
+      {merchBalance > 0 && stepId !== 'review' && (
         <p className="text-xs text-emerald-700 inline-flex items-center gap-1"><Gift size={12} />{formatCents(merchBalance)} credit available. Apply it at Review.</p>
       )}
     </div>
@@ -1526,12 +1629,18 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
       nextLabel={step < STEPS.length - 1 ? 'Next' : submitting ? 'Sending…' : 'Send proposal'}
       canNext={step < STEPS.length - 1 ? canAdvance() : !submitting}
       blockedReason={blockedReason}
+      onBlockedNext={stepId === 'basics' ? flagBasics : null}
       busy={submitting}
       aside={summary}
-      footerLeft={<span className="lg:hidden text-sm text-gray-500">{items.length ? `${items.length} product${items.length === 1 ? '' : 's'}${totalCents.total > 0 ? ` · ${formatCentsExact(estimateTotal)}` : ''}` : ''}</span>}
+      footerLeft={(
+        <span className="text-sm text-gray-500">
+          <span className="lg:hidden">{items.length ? `${items.length} product${items.length === 1 ? '' : 's'}${totalCents.total > 0 ? ` · ${formatCentsExact(estimateTotal)}` : ''}` : ''}</span>
+          {!persistDraft && <span className="block text-xs">Not saved as a draft: your other proposal in progress stays saved.</span>}
+        </span>
+      )}
     >
         <div>
-          {step === 0 && (
+          {stepId === 'basics' && (
             <div className="space-y-5 max-w-2xl">
               <div>
                 <label htmlFor="pw-name" className="block text-sm font-semibold text-gray-900 mb-1.5">Name of your proposal</label>
@@ -1540,19 +1649,22 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                   type="text"
                   value={form.name}
                   onChange={(e) => update('name', e.target.value)}
-                  placeholder="For example: Onboarding kit Q1, Summer event"
-                  className="w-full h-11 px-3.5 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Fills in from the occasion. For example: Onboarding kit Q1"
+                  aria-invalid={showBasicsErrors && basicsMissing.name ? true : undefined}
+                  className={`w-full h-11 px-3.5 border rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500 ${showBasicsErrors && basicsMissing.name ? 'border-red-400' : 'border-gray-200'}`}
                 />
+                {showBasicsErrors && basicsMissing.name && <p className="mt-1.5 text-xs font-medium text-red-600" role="alert">Give your proposal a name.</p>}
               </div>
               <div>
                 <p className="block text-sm font-semibold text-gray-900 mb-1.5">What is the occasion?</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {OCCASIONS.map((o) => {
+                  {OCCASIONS.map((o, oi) => {
                     const Icon = OCCASION_ICON[o] || MoreHorizontal
                     const on = form.occasion === o
                     return (
                       <button
                         key={o}
+                        id={oi === 0 ? 'pw-occasion' : undefined}
                         type="button"
                         onClick={() => update('occasion', o)}
                         aria-pressed={on}
@@ -1564,6 +1676,7 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                     )
                   })}
                 </div>
+                {showBasicsErrors && basicsMissing.occasion && <p className="mt-1.5 text-xs font-medium text-red-600" role="alert">{form.occasion === 'Other' ? 'Tell us the occasion.' : 'Choose the occasion.'}</p>}
                 {form.occasion === 'Other' && (
                   <input
                     type="text"
@@ -1583,8 +1696,10 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                   onChange={(e) => update('brief_notes', e.target.value)}
                   rows={5}
                   placeholder="Who is it for, the feeling you want, must-haves, examples you like. A few lines is enough."
-                  className="w-full px-3.5 py-3 border border-gray-200 rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  aria-invalid={showBasicsErrors && basicsMissing.brief ? true : undefined}
+                  className={`w-full px-3.5 py-3 border rounded-xl bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-blue-500 ${showBasicsErrors && basicsMissing.brief ? 'border-red-400' : 'border-gray-200'}`}
                 />
+                {showBasicsErrors && basicsMissing.brief && <p className="mt-1.5 text-xs font-medium text-red-600" role="alert">Write a short brief. A few lines is enough.</p>}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {BRIEF_STARTERS.map((q) => (
                     <button
@@ -1615,7 +1730,7 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
             </div>
           )}
 
-          {step === 1 && (
+          {stepId === 'items' && (
             <div className="space-y-4">
               {/* Let our team come up with ideas — selectable, becomes a quote line (price TBD) */}
               <button
@@ -1699,7 +1814,7 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
             </div>
           )}
 
-          {step === 2 && (
+          {stepId === 'delivery' && (
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">How should we ship?</label>
@@ -1839,31 +1954,14 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
             </div>
           )}
 
-          {step === 3 && (
+          {stepId === 'review' && (
             <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1 flex items-center gap-1">
-                  <Users size={14} />Who's on this proposal?
-                </label>
-                <p className="text-xs text-gray-500 mb-3">Select teammates to keep in the loop. You can always add more later.</p>
-                <TeamPicker
-                  company={company}
-                  contact={contact}
-                  selectedIds={teamIds}
-                  onChange={setTeamIds}
-                />
-              </div>
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className="space-y-4">
-              <ReviewBlock title="Basics" onEdit={() => setStep(0)}>
+              <ReviewBlock title="Basics" onEdit={() => setStep(stepIndex('basics'))}>
                 <p className="text-[15px] font-semibold text-gray-900">{form.name}</p>
                 <p className="text-sm text-gray-600">{[occasionLabel, form.deadline_at ? `Must be with you by ${formatEtaDate(new Date(`${form.deadline_at}T00:00:00`))}` : 'No deadline'].join(' · ')}</p>
                 <p className="text-sm text-gray-800 whitespace-pre-wrap mt-2">{form.brief_notes}</p>
               </ReviewBlock>
-              <ReviewBlock title={`Products (${items.length})`} onEdit={() => setStep(1)}>
+              <ReviewBlock title={`Products (${items.length})`} onEdit={() => setStep(stepIndex('items'))}>
                 <div>
                   <Cart items={items} onUpdate={updateItem} onRemove={removeItem} />
                   {totalCents.total > 0 && <EstimateBreakdown itemsTotal={totalCents.total} hasTBD={totalCents.hasTBD} credit={creditApplied} deliveryFee={deliveryFee} vat={estimateVat} total={estimateTotal} />}
@@ -1922,17 +2020,17 @@ export default function StartProposalWizard({ company, contact, onClose, onCreat
                   )}
                 </div>
               </ReviewBlock>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <ReviewBlock title="Delivery" onEdit={() => setStep(2)}>
-                  <p className="text-sm text-gray-900">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}</p>
-                  <p className="text-sm text-gray-600">{needsAddress ? (addressIds.length ? `${addressIds.length} address${addressIds.length === 1 ? '' : 'es'} chosen` : 'Address follows: we confirm it with you before shipping') : 'Stock goes into our warehouse'}</p>
-                  {form.delivery_notes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-wrap">{form.delivery_notes}</p>}
-                </ReviewBlock>
-                <ReviewBlock title="Team" onEdit={() => setStep(3)}>
-                  <p className="text-sm text-gray-900">{teamIds.length} {teamIds.length === 1 ? 'person' : 'people'} on this proposal</p>
-                  <p className="text-sm text-gray-600">They get the updates by email.</p>
-                </ReviewBlock>
-              </div>
+              <ReviewBlock title="Delivery" onEdit={() => setStep(stepIndex('delivery'))}>
+                <p className="text-sm text-gray-900">{SHIPMENT_TYPES.find((x) => x.value === form.shipment_type)?.label}</p>
+                <p className="text-sm text-gray-600">{needsAddress ? (addressSummary || 'No address yet: we confirm it with you before shipping') : 'Stock goes into our warehouse'}</p>
+                {form.delivery_notes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-wrap">{form.delivery_notes}</p>}
+              </ReviewBlock>
+              {/* Who gets the updates: was a whole step, now answered here, already
+                  defaulted to the person sending it. */}
+              <ReviewBlock title="Who gets the updates">
+                <p className="text-xs text-gray-500 mb-2">They get the emails about this proposal and can approve quotes and designs.</p>
+                <TeamPicker company={company} contact={contact} selectedIds={teamIds} onChange={setTeamIds} />
+              </ReviewBlock>
               <div className="rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-900">
                 <p className="font-semibold">What happens next</p>
                 <p className="mt-0.5">We make a design brief for every product and send you a quote. Your account manager follows up within one business day.</p>

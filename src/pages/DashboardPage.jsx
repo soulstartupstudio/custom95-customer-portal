@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import {
-  FileText, Receipt, Palette, FolderKanban, ArrowRight, Sparkles, Mail, Phone, Package, PenLine,
-  CheckCircle2, Truck, CalendarDays, Warehouse, Plus,
+  FileText, Receipt, Palette, FolderKanban, ArrowRight, Sparkles, Mail, Phone, PenLine,
+  CheckCircle2, Truck, CalendarDays, Warehouse, Plus, RotateCw,
 } from 'lucide-react'
 import { Spinner, formatCents, formatDate } from '../components/ui'
 import LoyaltyCard from '../components/LoyaltyCard'
@@ -39,7 +39,7 @@ const greeting = () => {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const todayStr = () => new Date().toISOString().slice(0, 10)
 
-export default function DashboardPage({ contact, company, navigate, openRecord }) {
+export default function DashboardPage({ contact, company, navigate, openRecord, onOpenMyCatalogue }) {
   const open = (tab, id) => (openRecord && id ? openRecord(tab, id) : navigate(tab))
   const partner = hasPartnerPlan(company)
 
@@ -58,7 +58,7 @@ export default function DashboardPage({ contact, company, navigate, openRecord }
     let cancelled = false
     ;(async () => {
       const cid = company.id
-      const [propRes, quoteRes, designRes, projRes, coRes, eventRes, stockRes, credit] = await Promise.all([
+      const [propRes, quoteRes, designRes, projRes, coRes, eventRes, stockRes, credit, myCatRes] = await Promise.all([
         supabase.from('proposals').select('id, proposal_number, name, status').eq('company_id', cid).not('status', 'in', '("denied","not_proceeding","completed","project")'),
         supabase.from('quotes').select('id, proposal_id, status, total_cents, created_at').eq('company_id', cid).eq('status', 'sent'),
         supabase.from('design_tasks').select('id, proposal_id, title, status').eq('company_id', cid).in('status', ['submitted', 'awaiting_brief']),
@@ -67,6 +67,7 @@ export default function DashboardPage({ contact, company, navigate, openRecord }
         supabase.from('calendar_events').select('id, title, event_type, event_date, end_date').eq('company_id', cid).gte('event_date', todayStr()).order('event_date').limit(4),
         partner ? supabase.from('warehouse_inventory_client').select('id, product_name, variant, available_qty, incoming_qty').eq('company_id', cid) : Promise.resolve({ data: [] }),
         fetchMerchCreditBalance(cid).catch(() => 0),
+        supabase.from('company_catalogue').select('id', { count: 'exact', head: true }).eq('company_id', cid),
       ])
       const projects = projRes.data ?? []
       // Expected delivery per project: the latest open item ETA (the order arrives when its last product does).
@@ -95,6 +96,7 @@ export default function DashboardPage({ contact, company, navigate, openRecord }
         events: eventRes.data ?? [],
         stock: stockRes.data ?? [],
         credit: credit || 0,
+        myCatalogueCount: myCatRes?.count ?? 0,
       })
     })()
     return () => { cancelled = true }
@@ -206,6 +208,15 @@ export default function DashboardPage({ contact, company, navigate, openRecord }
         <div aria-hidden="true" className="absolute -right-10 -bottom-32 w-72 h-72 rounded-full bg-white/[0.05]" />
       </section>
 
+      <CoreActions
+        partner={partner}
+        myCatalogueCount={data.myCatalogueCount}
+        stockCount={data.stock.length}
+        onStart={() => window.dispatchEvent(new Event('portal:start-proposal'))}
+        onReorder={() => (onOpenMyCatalogue ? onOpenMyCatalogue() : navigate('catalogue'))}
+        onShip={() => navigate('warehouse')}
+      />
+
       {!partner && <PartnerPlanUpsell variant="banner" />}
       {plan?.onboarding && <GettingStarted onboarding={plan.onboarding} navigate={navigate} />}
       <BrandshopReportNudge company={company} navigate={navigate} />
@@ -218,7 +229,7 @@ export default function DashboardPage({ contact, company, navigate, openRecord }
         <div className="space-y-5">
           <AccountManager am={data.am} />
           <ComingUp events={data.events} onOpen={() => navigate('brand')} />
-          <QuickLinks navigate={navigate} partner={partner} />
+          <QuickLinks navigate={navigate} />
         </div>
       </div>
 
@@ -402,13 +413,44 @@ function ComingUp({ events, onOpen }) {
   )
 }
 
-function QuickLinks({ navigate, partner }) {
+// The three things a customer comes to the portal to do, one click each from the
+// dashboard. Re-ordering used to be a text link in the fourth card of the right
+// column, worded "from your catalogue", that opened the generic product range.
+function CoreActions({ partner, myCatalogueCount, stockCount, onStart, onReorder, onShip }) {
+  const tiles = [
+    { key: 'start', icon: Plus, title: 'Start a proposal', text: 'New merch, from an idea or a product', run: onStart },
+    {
+      key: 'reorder', icon: RotateCw, title: 'Re-order', run: onReorder,
+      text: myCatalogueCount ? `${myCatalogueCount} product${myCatalogueCount === 1 ? '' : 's'} ready: same design, new quantity` : 'Order a product you had before again',
+    },
+    partner && { key: 'ship', icon: Truck, title: 'Ship from your warehouse', text: stockCount ? `Send stock to any address · ${stockCount} product${stockCount === 1 ? '' : 's'} in stock` : 'Send stock to any address', run: onShip },
+  ].filter(Boolean)
+  return (
+    <section aria-label="Quick actions" className={`grid grid-cols-1 gap-3 ${tiles.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+      {tiles.map(({ key, icon: Icon, title, text, run }) => (
+        <button
+          key={key}
+          onClick={run}
+          className="group text-left bg-white rounded-2xl border border-gray-200 p-4 flex items-center gap-3.5 hover:border-blue-600 hover:shadow-sm active:scale-[0.99] transition"
+        >
+          <span className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0"><Icon size={20} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold text-gray-900">{title}</span>
+            <span className="block text-xs text-gray-500 mt-0.5">{text}</span>
+          </span>
+          <ArrowRight size={16} className="text-gray-300 group-hover:text-blue-600 shrink-0" />
+        </button>
+      ))}
+    </section>
+  )
+}
+
+function QuickLinks({ navigate }) {
+  // Re-order and Ship now live in the quick actions under the hero.
   const links = [
-    ['Reorder from your catalogue', Package, 'catalogue'],
-    partner && ['Ship stock from the warehouse', Warehouse, 'warehouse'],
     ['All quotes', Receipt, 'quotes'],
     ['All proposals', FileText, 'proposals'],
-  ].filter(Boolean)
+  ]
   return (
     <section className="bg-white rounded-2xl border border-gray-200 p-2">
       {links.map(([label, Icon, tab]) => (

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { FileText, Play, Trash2, ChevronUp, ChevronDown } from 'lucide-react'
-
-const STEP_LABELS = ['Basics', 'Products & Quote', 'Delivery', 'Team']
+import { PROPOSAL_STEPS, draftStepIndex } from '../lib/proposalDraft'
 
 /**
  * Floating "Proposal in progress" widget.
@@ -16,6 +15,7 @@ const STEP_LABELS = ['Basics', 'Products & Quote', 'Delivery', 'Team']
  */
 export default function ProposalDraftWidget({ draft, company, onResume, onDiscard }) {
   const [expanded, setExpanded] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   if (!draft) return null
 
   const name = draft.form?.name?.trim() || 'Untitled proposal'
@@ -23,13 +23,9 @@ export default function ProposalDraftWidget({ draft, company, onResume, onDiscar
   const items = draft.items || []
   const lineCount = items.length
   const totalQty = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0)
-  const totalSteps = 4
-  const stepIdx = Math.min(draft.step ?? 0, totalSteps - 1)
-  const stepLabel = STEP_LABELS[stepIdx] || `Step ${stepIdx + 1}`
-
-  const discard = () => {
-    if (confirm('Discard this in-progress proposal? This cannot be undone.')) onDiscard?.()
-  }
+  const totalSteps = PROPOSAL_STEPS.length
+  const stepIdx = draftStepIndex(draft)
+  const stepLabel = PROPOSAL_STEPS[stepIdx]?.label || `Step ${stepIdx + 1}`
 
   return (
     <div className="fixed bottom-20 sm:bottom-20 right-3 sm:right-6 left-3 sm:left-auto z-[60] sm:w-[320px] max-w-[360px] mx-auto sm:mx-0 shadow-xl rounded-2xl overflow-hidden">
@@ -62,13 +58,24 @@ export default function ProposalDraftWidget({ draft, company, onResume, onDiscar
             <Row label="Line items" value={<span>{lineCount} · {totalQty} pcs</span>} />
           </div>
           <div className="px-3 pb-2">
-            <button
-              type="button"
-              onClick={discard}
-              className="w-full text-xs text-gray-500 hover:text-red-600 inline-flex items-center justify-center gap-1 py-1.5"
-            >
-              <Trash2 size={11} />Discard in-progress proposal
-            </button>
+            {/* Two-step discard inside the widget instead of the browser's native confirm box. */}
+            {confirmDiscard ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                <p className="font-medium">Discard “{name}”? This can't be undone.</p>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={() => { setConfirmDiscard(false); onDiscard?.() }} className="flex-1 rounded-md bg-red-600 text-white font-semibold py-1.5 hover:bg-red-700">Discard proposal</button>
+                  <button type="button" onClick={() => setConfirmDiscard(false)} className="flex-1 rounded-md border border-gray-200 bg-white text-gray-700 font-medium py-1.5 hover:bg-gray-50">Keep it</button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(true)}
+                className="w-full text-xs text-gray-500 hover:text-red-600 inline-flex items-center justify-center gap-1 py-1.5"
+              >
+                <Trash2 size={11} />Discard in-progress proposal
+              </button>
+            )}
           </div>
         </div>
       )}

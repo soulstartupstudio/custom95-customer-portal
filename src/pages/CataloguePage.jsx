@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { BookOpen, Search } from 'lucide-react'
-import { PageHeader, EmptyState, Spinner } from '../components/ui'
+import { PageHeader, EmptyState, Spinner, categoryLabel, categoryKey } from '../components/ui'
 import CatalogueItemCard from '../components/CatalogueItemCard'
 import CatalogueDetail from '../components/CatalogueDetail'
 import MyCatalogue from '../components/MyCatalogue'
 
-export default function CataloguePage({ company, contact, onStartProposalWithItem, onStartProposalWithItems }) {
-  const [mode, setMode] = useState('all')
+// view / onViewChange: which tab is open, owned by Layout so a Re-order link can open
+// "My catalogue" directly (it used to land on Browse all, the generic range).
+export default function CataloguePage({ company, contact, onStartProposalWithItem, onStartProposalWithItems, view = null, onViewChange }) {
+  const [localMode, setLocalMode] = useState('all')
+  const mode = view === 'mine' || view === 'all' ? view : localMode
+  const setMode = (m) => { setLocalMode(m); onViewChange?.(m) }
   const [allItems, setAllItems] = useState([])
   const [coloursByItem, setColoursByItem] = useState({})
   const [customizationCountByItem, setCustomizationCountByItem] = useState({})
@@ -44,13 +48,19 @@ export default function CataloguePage({ company, contact, onStartProposalWithIte
     return () => { cancelled = true }
   }, [company?.id])
 
+  // Categories are typed by hand in the team app ("Bags" and "bags"), so group them
+  // case-insensitively: one chip per category, under one spelling.
   const categories = useMemo(() => {
-    const set = new Set(allItems.map((i) => i.category).filter(Boolean))
-    return ['all', ...Array.from(set).sort()]
+    const byKey = new Map()
+    for (const i of allItems) {
+      const k = categoryKey(i.category)
+      if (k && !byKey.has(k)) byKey.set(k, categoryLabel(i.category))
+    }
+    return ['all', ...Array.from(byKey.keys()).sort()].map((k) => ({ key: k, label: k === 'all' ? 'All categories' : byKey.get(k) }))
   }, [allItems])
 
   const filtered = allItems
-    .filter((i) => category === 'all' || i.category === category)
+    .filter((i) => category === 'all' || categoryKey(i.category) === category)
     .filter((i) => !search || i.name?.toLowerCase().includes(search.toLowerCase()) || i.category?.toLowerCase().includes(search.toLowerCase()))
 
   if (loading) return <Spinner />
@@ -92,13 +102,13 @@ export default function CataloguePage({ company, contact, onStartProposalWithIte
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {categories.map((c) => (
                   <button
-                    key={c}
-                    onClick={() => setCategory(c)}
+                    key={c.key}
+                    onClick={() => setCategory(c.key)}
                     className={`px-3 py-1 text-xs font-medium rounded-full whitespace-nowrap ring-1 ring-inset ${
-                      category === c ? 'bg-blue-600 text-white ring-blue-600' : 'bg-white text-gray-600 ring-gray-200 hover:bg-gray-50'
+                      category === c.key ? 'bg-blue-600 text-white ring-blue-600' : 'bg-white text-gray-600 ring-gray-200 hover:bg-gray-50'
                     }`}
                   >
-                    {c === 'all' ? 'All categories' : c}
+                    {c.label}
                   </button>
                 ))}
               </div>

@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { BookOpen, Search, Plus } from 'lucide-react'
 import { EmptyState, Spinner, PrimaryButton } from './ui'
 import CatalogueItemCard from './CatalogueItemCard'
+import { startReorder, reorderForm } from '../lib/reorder'
 import ReorderModal from './ReorderModal'
 import { fetchMyCatalogueItems } from '../lib/myCatalogue'
 
@@ -51,13 +52,10 @@ export default function MyCatalogue({ company, contact, onStartProposalWithItems
     return items.filter((i) => (i._design_title || i.name)?.toLowerCase().includes(q) || i.name?.toLowerCase().includes(q) || i.category?.toLowerCase().includes(q))
   }, [items, search])
 
+  // A re-order goes straight to Check & send: the product, artwork and quantity are
+  // already decided, so there is no proposal to fill in again.
   const startNewFromReorder = (prefilledItem) => {
-    onStartProposalWithItems?.([prefilledItem], {
-      name: `Re-order — ${prefilledItem.description}`,
-      occasion: 'Other',
-      occasion_other: 'Re-order',
-      brief_notes: `Re-order of "${prefilledItem.description}" from My Catalogue.`,
-    })
+    startReorder([prefilledItem], reorderForm(prefilledItem.description))
   }
 
   // FB-201 (Qonto DE): ask for a new item from here. It opens the normal Start proposal wizard

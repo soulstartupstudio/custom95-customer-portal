@@ -1,6 +1,6 @@
 import { Package, Leaf, Globe, Paintbrush, Sparkles, CheckCircle2, RotateCw } from 'lucide-react'
-import { formatCentsExact } from './ui'
-import { lowestTierPrice } from '../lib/myCatalogue'
+import { formatCentsExact, categoryLabel } from './ui'
+import { entryTier } from '../lib/myCatalogue'
 
 // Shared catalogue card. Renders both browse-all products and My-Catalogue
 // re-order items (which carry an approved design's artwork + title, or — for
@@ -12,7 +12,7 @@ export default function CatalogueItemCard({ item, coloursByItem = {}, customizat
   const hasDesign = !!item._design_id
   const image = item._design_image || item.main_photo_url
   const title = item._design_title || item.name
-  const fromPrice = lowestTierPrice(item._cc_tiers)
+  const entry = entryTier(item._cc_tiers, item.moq_sales)
   return (
     <button onClick={onClick} className={`bg-white rounded-xl border overflow-hidden text-left hover:shadow-sm transition-all ${isReorder ? 'border-emerald-200 hover:border-emerald-400' : 'border-gray-200 hover:border-blue-300'}`}>
       <div className="aspect-square bg-gray-50 flex items-center justify-center overflow-hidden relative">
@@ -38,16 +38,19 @@ export default function CatalogueItemCard({ item, coloursByItem = {}, customizat
       <div className="p-3">
         <h3 className="text-sm font-medium text-gray-900 truncate">{title}</h3>
         <div className="text-xs text-gray-500 truncate">
-          {item._custom ? (hasDesign ? 'Custom design' : 'Your product') : isReorder ? `On ${item.name}` : (item.category || '')}
+          {item._custom ? (hasDesign ? 'Custom design' : 'Your product') : isReorder ? `On ${item.name}` : categoryLabel(item.category)}
         </div>
         <div className="mt-2 flex items-center justify-between">
           {isReorder ? (
-            <span className="text-[10px] text-emerald-700 font-medium inline-flex items-center gap-1"><RotateCw size={10} />Re-order</span>
+            // A real button-looking label, not a line of small green text: this card's job is re-ordering.
+            <span className="text-[11px] font-semibold text-white bg-blue-600 rounded-full px-2.5 py-1 inline-flex items-center gap-1"><RotateCw size={11} />Re-order</span>
           ) : (
-            <div className="text-[10px] text-gray-400">{item.moq_sales ? `MOQ ${item.moq_sales}` : ''}</div>
+            <div className="text-[10px] text-gray-400">{item.moq_sales ? `Min. ${item.moq_sales} pcs` : ''}</div>
           )}
-          {isReorder && fromPrice != null ? (
-            <span className="text-[10px] text-gray-600">from <strong className="text-gray-800">{formatCentsExact(fromPrice)}</strong></span>
+          {isReorder && entry ? (
+            <span className="text-[10px] text-gray-600 text-right leading-tight" title={entry.lowest != null ? `Down to ${formatCentsExact(entry.lowest)} per piece at higher quantities` : undefined}>
+              <strong className="text-gray-800">{formatCentsExact(entry.price)}</strong>{entry.qty ? <> at {entry.qty} pcs</> : ' per piece'}
+            </span>
           ) : colours.length > 0 && (
             <div className="flex items-center -space-x-1" title={`${colours.length} colour${colours.length === 1 ? '' : 's'} available`}>
               {colours.slice(0, 4).map((c) => (

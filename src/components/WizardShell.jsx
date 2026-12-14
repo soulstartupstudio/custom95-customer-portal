@@ -10,7 +10,11 @@ import { X, Check, ChevronLeft, ChevronRight } from 'lucide-react'
 export default function WizardShell({
   eyebrow, icon: Icon, steps, step, onStep, onClose, onBack, onNext, nextLabel = 'Next', canNext = true,
   blockedReason = null, busy = false, aside = null, footerLeft = null, children, wide = false,
+  // Optional: when given, a blocked Next stays clickable and calls this instead, so the
+  // step can mark every missing field at once rather than leaving a dead button.
+  onBlockedNext = null,
 }) {
+  const nextIsLive = canNext || !!onBlockedNext
   const s = steps[step] || {}
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.() }
@@ -83,8 +87,8 @@ export default function WizardShell({
           </div>
           <button
             type="button"
-            onClick={onNext}
-            disabled={!canNext || busy}
+            onClick={canNext ? onNext : onBlockedNext || undefined}
+            disabled={!nextIsLive || busy}
             className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             {nextLabel}{step < steps.length - 1 && <ChevronRight size={15} />}
